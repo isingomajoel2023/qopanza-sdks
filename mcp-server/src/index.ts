@@ -37,6 +37,8 @@ interface Finding {
   evidence: string;
   explanation: string;
   remediation: string;
+  /** Below App Security: only the title and severity are sent. */
+  locked?: boolean;
   fixable: boolean;
   /**
    * The database table a finding is about, when it is about one. The
@@ -128,6 +130,13 @@ function renderScan(scan: ScanResponse): string {
         : finding.location;
     const hedge = finding.confidence === "likely" ? " (needs confirming)" : "";
     lines.push(`[${finding.severity.toUpperCase()}]${hedge} ${finding.title}`);
+    if (finding.locked) {
+      // Below App Security only the name and severity are sent; there is
+      // no location or explanation to print, and fix_hint says why.
+      lines.push("  details: locked (App Security)");
+      lines.push("");
+      continue;
+    }
     lines.push(`  where: ${where}`);
     lines.push(`  what:  ${finding.explanation}`);
     // Empty below App Security: the fix is withheld, and fix_hint below
@@ -157,7 +166,9 @@ const TOOLS = [
       "site actually serves, so anything found is ALREADY PUBLIC to every " +
       "visitor. Use this when the user asks whether their app is safe, secure, " +
       "or ready to launch, or mentions deploying. Works on Lovable, Bolt, v0, " +
-      "Replit, Vercel and Netlify apps. Free on every plan.",
+      "Replit, Vercel and Netlify apps. Free on every plan: the score and every " +
+      "problem by name and severity. Where each one is and how to fix it need " +
+      "App Security.",
     inputSchema: {
       type: "object",
       properties: {
@@ -176,7 +187,8 @@ const TOOLS = [
       "Scan one file's contents for hardcoded secrets (OpenAI, Stripe, AWS, " +
       "Supabase service keys) and database queries that let any visitor read " +
       "other people's rows. Use this while editing a file, or on files you just " +
-      "wrote, before the user deploys. Free.",
+      "wrote, before the user deploys. Free for names and severities; the " +
+      "details and fixes need App Security.",
     inputSchema: {
       type: "object",
       properties: {
@@ -266,7 +278,7 @@ const TOOLS = [
 ];
 
 const server = new Server(
-  { name: "qopanza", version: "0.1.0" },
+  { name: "qopanza", version: "0.1.1" },
   { capabilities: { tools: {} } },
 );
 

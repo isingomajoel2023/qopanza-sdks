@@ -83,8 +83,11 @@ block:
 Then ask your agent something like *"scan https://myapp.com for exposed
 secrets and fix what you find"*.
 
-`QOPANZA_API_KEY` comes from **API Keys** in the dashboard; a free
-account is enough for every tool except `get_fixes`. The key lives in
+`QOPANZA_API_KEY` comes from **API Keys** in the dashboard. With a free
+account the scans return the score and every finding by name and
+severity, locked; where each one is, the evidence, the explanation and
+`get_fixes` need App Security, so an agent can only fix the site on App
+Security or above. The key lives in
 your agent's local config, never in your project's code. `QOPANZA_BASE_URL`
 defaults to `https://api.qopanza.com/v1`; set it only for a self-hosted
 deployment.
@@ -122,8 +125,8 @@ claude mcp add qopanza -- node "$(pwd)/dist/index.js"
 
 | Tool | Plan | What it does |
 |---|---|---|
-| `scan_app_url` | Free | Fetches a deployed site and reads the JavaScript it serves. Anything found is already public. |
-| `scan_app_code` | Free | Scans one file's contents — what an agent calls while editing. |
+| `scan_app_url` | Free (details: **App Security**) | Fetches a deployed site and reads the JavaScript it serves. Anything found is already public. Free accounts get each finding's name and severity; App Security adds where it is and why it matters. |
+| `scan_app_code` | Free (details: **App Security**) | Scans one file's contents — what an agent calls while editing. Same split as `scan_app_url`. |
 | `get_fixes` | **App Security** or above | Turns findings into exact edits, config files and SQL policies. |
 | `scan_crypto` | Free | The quantum-vulnerability scan, for code with its own cryptography. |
 
