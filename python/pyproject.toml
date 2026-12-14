@@ -63,6 +63,9 @@ test = ["pytest>=8.0", "pytest-httpx>=0.30", "respx>=0.21"]
 # machine, which needs the native library. Kept optional so the plain SDK
 # stays a pure-Python install with one dependency.
 zk = ["liboqs-python>=0.12", "cryptography>=42.0"]
+# An AI agent signing in to Qopanza (qopanza.agent) signs with its own
+# ML-DSA key, which also needs the native library.
+agent = ["liboqs-python>=0.12"]
 
 [tool.setuptools.dynamic]
 version = { attr = "qopanza.__version__" }

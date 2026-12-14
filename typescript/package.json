@@ -14,12 +14,14 @@
     "dist/index.d.ts",
     "dist/client.js",
     "dist/client.d.ts",
+    "dist/agent.js",
+    "dist/agent.d.ts",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/client.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/client.test.js dist/agent.test.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -47,5 +49,8 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.7.1"
   }
 }

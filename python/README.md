@@ -14,6 +14,7 @@ Optional extras:
 
 ```bash
 pip install 'qopanza[zk]'    # zero-knowledge: local PQC, needs liboqs
+pip install 'qopanza[agent]' # an AI agent signing in to Qopanza, needs liboqs
 pip install 'qopanza[test]'  # to run the test suite
 ```
 
@@ -84,6 +85,44 @@ with QopanzaClient(api_key=api_key) as client:
 — that is the guarantee, not a gap. `/encrypt`, `/decrypt` and `/sign`
 return 409 for these keys rather than quietly routing your plaintext
 through the server. See `docs/zero-knowledge.md`.
+
+### An AI agent: sign in, and ask before acting
+
+Register the agent in the dashboard (**Access & agents → Agents**), then give
+it its ID and private key as `QOPANZA_AGENT_ID` and `QOPANZA_AGENT_KEY`.
+Install with the `agent` extra.
+
+```python
+from qopanza.agent import QopanzaAgent, NotAllowed
+
+agent = QopanzaAgent.from_env()
+
+# Ask right before the action. True only for an allow; any error is False.
+if agent.allowed("refund", "invoice:inv_123", {"amount_minor": 75000, "currency": "USD"}):
+    issue_refund()
+
+# Or guard a tool, so the check can't be forgotten. A refusal raises NotAllowed.
+@agent.guard("refund",
+             resource=lambda invoice_id, amount_minor: f"invoice:{invoice_id}",
+             parameters=lambda invoice_id, amount_minor: {"amount_minor": amount_minor, "currency": "USD"})
+def refund(invoice_id: str, amount_minor: int) -> None: ...
+```
+
+It signs in with the agent's ML-DSA key (the key never leaves the process),
+refreshes its short-lived credential before it expires, and fails closed.
+
+**Approvals.** When a request needs a person, `authorize` returns a decision
+with `needs_approval` and an `approval_id`. Once someone approves it in the
+dashboard, `agent.retry(decision)` sends the exact same request again; it
+works once. Don't poll: retrying before approval is refused and recorded.
+
+**Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
+`github_actions`, `gitlab_ci` or `google_cloud` and the helper fetches that
+platform's identity token on every sign-in (or pass
+`attestation=GitHubActions()` and so on).
+
+`AsyncQopanzaAgent` is the same for asyncio code, and `signer=` takes a
+function that signs with a key held elsewhere (a KMS or HSM).
 
 ### Full control
 

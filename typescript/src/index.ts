@@ -9,3 +9,19 @@ export {
   type AnalysisFinding,
   type AnalyzeResult,
 } from "./client";
+export {
+  QopanzaAgent,
+  NotAllowed,
+  AgentConfigError,
+  GitHubActions,
+  GitLabCI,
+  GoogleCloud,
+  exchangeStatement,
+  DEFAULT_API,
+  type Attestation,
+  type AuthorizeRequest,
+  type Decision,
+  type Parameters,
+  type QopanzaAgentOptions,
+  type Signer,
+} from "./agent";

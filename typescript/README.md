@@ -8,6 +8,11 @@ Targets Node.js 18+ (uses the global `fetch`/`AbortController`, no HTTP
 library dependency). Intended for server-side use — like the Python and
 Java SDKs, it holds a secret API key, which doesn't belong in a browser.
 
+The AI-agent helper (`QopanzaAgent`, below) signs with ML-DSA through
+[`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), the
+package's one dependency. It is loaded only when an agent signs in, and needs
+Node.js 20.19 or later.
+
 ## Install (local dev)
 
 ```bash
@@ -15,6 +20,46 @@ cd sdks/typescript
 npm install
 npm run build
 ```
+
+## An AI agent: sign in, and ask before acting
+
+Register the agent in the dashboard (**Access & agents → Agents**), then give
+it its ID and private key as `QOPANZA_AGENT_ID` and `QOPANZA_AGENT_KEY`.
+
+```ts
+import { QopanzaAgent, NotAllowed } from "qopanza";
+
+const agent = QopanzaAgent.fromEnv();
+
+// Ask right before the action. True only for an allow; any error is false.
+if (await agent.allowed("refund", "invoice:inv_123", { amount_minor: 75000, currency: "USD" })) {
+  await issueRefund();
+}
+
+// Or wrap a tool, so the check can't be forgotten. A refusal throws NotAllowed.
+const refund = agent.guard(
+  "refund",
+  {
+    resource: (invoice: string, amount: number) => `invoice:${invoice}`,
+    parameters: (invoice: string, amount: number) => ({ amount_minor: amount, currency: "USD" }),
+  },
+  async (invoice: string, amount: number) => issueRefund(invoice, amount),
+);
+```
+
+It signs in with the agent's ML-DSA key (the key never leaves the process),
+refreshes its short-lived credential before it expires, shares one sign-in
+between concurrent calls, and fails closed.
+
+**Approvals.** When a request needs a person, `authorize` returns a decision
+with `needsApproval` and an `approvalId`. Once someone approves it in the
+dashboard, `agent.retry(decision)` sends the exact same request again; it
+works once. Don't poll: retrying before approval is refused and recorded.
+
+**Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
+`github_actions`, `gitlab_ci` or `google_cloud` (or pass
+`attestation: new GitHubActions()` and so on), and pass `signer` to sign with a
+key held in a KMS or HSM.
 
 ## Usage
 
