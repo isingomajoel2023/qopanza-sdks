@@ -329,3 +329,9 @@ test("inspect inbound and outbound", async () => {
     { content: "key sk_live_x", direction: "outbound", ignore: ["email"] },
   ]);
 });
+
+test("mcp gateway helpers", async () => {
+  const a = agent(fakeApi());
+  assert.equal(a.mcpGatewayUrl("srv-1"), "https://api.test/v1/mcp/servers/srv-1/gateway");
+  assert.deepEqual(await a.mcpHeaders(), { Authorization: "Bearer qak_1" });
+});

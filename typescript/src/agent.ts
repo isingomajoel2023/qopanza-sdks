@@ -439,6 +439,16 @@ export class QopanzaAgent {
     return this.inspect({ content, direction: "outbound", ...(options.ignore?.length ? { ignore: options.ignore } : {}) });
   }
 
+  /** The MCP endpoint for a server registered with Qopanza's gateway (Access & agents → MCP servers). */
+  mcpGatewayUrl(serverId: string): string {
+    return `${this.root}/v1/mcp/servers/${encodeURIComponent(serverId)}/gateway`;
+  }
+
+  /** Headers for an MCP client talking to the gateway: this agent's live credential, refreshed as needed. */
+  async mcpHeaders(): Promise<Record<string, string>> {
+    return { Authorization: `Bearer ${await this.credential()}` };
+  }
+
   /** pending, approved, denied, expired or consumed. Reading it decides nothing. */
   async approvalStatus(approvalId: string): Promise<string> {
     const send = async () =>

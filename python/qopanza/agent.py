@@ -485,6 +485,14 @@ class QopanzaAgent(_Base):
         """Before the agent sends it: secrets or personal data in it? ``.redacted`` is the safe version."""
         return self._inspect(_inspect_body(content, "outbound", None, ignore))
 
+    def mcp_gateway_url(self, server_id: str) -> str:
+        """The MCP endpoint for a server registered with Qopanza's gateway (Access & agents → MCP servers)."""
+        return f"{self._root}/v1/mcp/servers/{server_id}/gateway"
+
+    def mcp_headers(self) -> dict:
+        """Headers for an MCP client talking to the gateway: this agent's live credential, refreshed as needed."""
+        return {"Authorization": f"Bearer {self.credential()}"}
+
     def approval_status(self, approval_id: str) -> str:
         """pending, approved, denied, expired or consumed. Reading it decides nothing."""
         url = f"{self._root}/v1/authorize/approvals/{approval_id}"
@@ -614,6 +622,12 @@ class AsyncQopanzaAgent(_Base):
 
     async def inspect_outbound(self, content: str, *, ignore: Optional[list] = None) -> Inspection:
         return await self._inspect(_inspect_body(content, "outbound", None, ignore))
+
+    def mcp_gateway_url(self, server_id: str) -> str:
+        return f"{self._root}/v1/mcp/servers/{server_id}/gateway"
+
+    async def mcp_headers(self) -> dict:
+        return {"Authorization": f"Bearer {await self.credential()}"}
 
     async def approval_status(self, approval_id: str) -> str:
         url = f"{self._root}/v1/authorize/approvals/{approval_id}"
