@@ -181,6 +181,35 @@ with QopanzaClient(api_key=api_key) as client:
 
 See `examples/quickstart.py` for a runnable script.
 
+### Pentest from CI
+
+An admin proves ownership and signs the authorization (scope, time
+window of up to 30 days, request rate) once, in the dashboard. Under it,
+an API key **created by an admin** starts the assessment, so a pipeline
+can test every deploy. A key can never sign, widen or revoke the
+authorization.
+
+```bash
+export QOPANZA_API_KEY=qz_...          # created by an admin, under API Keys
+qopanza pentest list                   # project ids, and whether each is authorized
+qopanza pentest run --project <id> --fail-on high
+qopanza pentest report <run-id>        # the signed report, every finding, the share link
+qopanza pentest upload app.apk --project <id>   # mobile: analyse the build
+```
+
+`run` waits for the assessment, printing progress, and exits `2` when a
+finding is at or above `--fail-on` (`none` never fails the build), `1`
+when the run could not finish. Or from Python:
+
+```python
+from qopanza import QopanzaClient
+
+client = QopanzaClient(api_key="qz_...")
+run = client.start_pentest("<project-id>")
+run = client.wait_for_pentest(run["id"])
+report = client.pentest_report(run["id"])   # signed, with every finding
+```
+
 ## `qopanza` command line
 
 Installing the SDK also installs the `qopanza` CLI.

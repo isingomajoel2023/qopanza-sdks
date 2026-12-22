@@ -29,6 +29,8 @@ Running the backend yourself:
 from __future__ import annotations
 
 import base64
+import os
+import time
 from typing import Any
 
 import httpx
@@ -419,6 +421,79 @@ class QopanzaClient:
         return self._request(
             "POST", f"/certificates/{certificate_id}/revoke", json={"reason": reason}
         )
+
+    # -- Pentest ------------------------------------------------------------
+    # An admin proves ownership and signs the authorization (scope, time
+    # window, request rate) in the dashboard. Under that signed authorization
+    # an API key created by an admin can start runs, upload app builds,
+    # write reports and retest, e.g. from CI on every deploy. A key can
+    # never sign, widen or revoke the authorization.
+
+    def list_pentest_projects(self) -> list[dict[str, Any]]:
+        """Your pentest projects, with ownership and authorization status."""
+        return self._request("GET", "/pentest/engagements")
+
+    def get_pentest_project(self, project_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/pentest/engagements/{project_id}")
+
+    def start_pentest(self, project_id: str) -> dict[str, Any]:
+        """Start an assessment under the project's signed authorization. Returns the run."""
+        return self._request("POST", f"/pentest/engagements/{project_id}/runs")
+
+    def get_pentest_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/pentest/runs/{run_id}")
+
+    def list_pentest_runs(self, project_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/pentest/engagements/{project_id}/runs")
+
+    def stop_pentest(self, run_id: str) -> dict[str, Any]:
+        """Stop a running assessment. Requests already sent are not undone."""
+        return self._request("POST", f"/pentest/runs/{run_id}/stop")
+
+    def wait_for_pentest(self, run_id: str, *, timeout: float = 3600, poll_every: float = 10,
+                         on_progress=None) -> dict[str, Any]:
+        """Poll until the run has finished (completed or stopped) and return it.
+
+        `on_progress(run)` is called after each poll. Raises TimeoutError
+        when `timeout` seconds pass first; the run keeps going on the server.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            run = self.get_pentest_run(run_id)
+            if on_progress is not None:
+                on_progress(run)
+            if run["status"] not in ("queued", "running"):
+                return run
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Pentest run {run_id} still {run['status']} after {timeout:.0f}s")
+            time.sleep(poll_every)
+
+    def pentest_report(self, run_id: str) -> dict[str, Any]:
+        """The run's signed report, generated on first request. Includes every finding."""
+        try:
+            return self._request("GET", f"/pentest/runs/{run_id}/report")
+        except QopanzaAPIError as exc:
+            if exc.status_code != 404:
+                raise
+        return self._request("POST", f"/pentest/runs/{run_id}/report")
+
+    def retest_pentest(self, run_id: str) -> dict[str, Any]:
+        """Run the same assessment again to confirm fixes. Returns the new run."""
+        return self._request("POST", f"/pentest/runs/{run_id}/retest")
+
+    def upload_app_build(self, project_id: str, path: str) -> dict[str, Any]:
+        """Analyse an Android .apk or iOS .ipa for a mobile project.
+
+        The build is read, never run, and nothing is sent to your servers.
+        By calling this you confirm it is your app, or one you are
+        authorized to test.
+        """
+        with open(path, "rb") as fh:
+            return self._request(
+                "POST", f"/pentest/engagements/{project_id}/builds",
+                files={"file": (os.path.basename(path), fh, "application/octet-stream")},
+                data={"i_own_this_app": "true"}, timeout=600,
+            )
 
     def close(self):
         self._client.close()

@@ -79,6 +79,29 @@ looks for instructions hidden in content before the model reads it, and
 `attestation: new GitHubActions()` and so on), and pass `signer` to sign with a
 key held in a KMS or HSM.
 
+## Pentest from CI
+
+An admin proves ownership and signs the authorization (scope, a time
+window of up to 30 days, request rate) once, in the dashboard. Under it,
+an API key **created by an admin** can start assessments, so a pipeline
+can test every deploy. A key can never sign, widen or revoke the
+authorization.
+
+```ts
+import { QopanzaClient } from "qopanza";
+
+const client = new QopanzaClient({ baseUrl: "https://api.qopanza.com", apiKey: process.env.QOPANZA_API_KEY });
+
+const run = await client.startPentest("<project-id>");
+const done = await client.waitForPentest(run.id, {
+  onProgress: (r) => console.log(`${r.status}: ${r.requestsMade} requests, ${r.findings} findings`),
+});
+const report = await client.pentestReport(done.id); // signed, with every finding
+if (done.critical + done.high > 0) process.exit(2);  // fail the build
+```
+
+Mobile apps: `await client.uploadAppBuild("<project-id>", bytes, "app.apk")`.
+
 ## Usage
 
 This SDK covers the crypto/analyze endpoints only — get a real API key by

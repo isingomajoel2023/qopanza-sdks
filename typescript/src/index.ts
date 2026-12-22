@@ -8,6 +8,12 @@ export {
   type SignResult,
   type AnalysisFinding,
   type AnalyzeResult,
+  type PentestProject,
+  type PentestRun,
+  type PentestReport,
+  type PentestReportFinding,
+  type PentestSeverity,
+  type WaitForPentestOptions,
 } from "./client";
 export {
   QopanzaAgent,

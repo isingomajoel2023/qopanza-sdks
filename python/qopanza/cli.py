@@ -672,6 +672,101 @@ def cmd_migrate(args) -> int:
     return EXIT_OK
 
 
+_RUN_SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+
+def _project_id(args) -> str:
+    project = args.project or os.environ.get("QOPANZA_PENTEST_PROJECT")
+    if not project:
+        raise SystemExit("Give the project: --project <id>, or set QOPANZA_PENTEST_PROJECT. "
+                         "'qopanza pentest list' shows your projects.")
+    return project
+
+
+def _counts(run: dict) -> str:
+    return ", ".join(f"{run.get(s, 0)} {s}" for s in _RUN_SEVERITIES)
+
+
+def _gate(run: dict, fail_on: str) -> int:
+    """EXIT_FINDINGS when the run found anything at or above `fail_on`, so CI can fail the build."""
+    if fail_on == "none":
+        return EXIT_OK
+    hits = sum(run.get(s, 0) for s in _RUN_SEVERITIES if severity_at_least(s, fail_on))
+    return EXIT_FINDINGS if hits else EXIT_OK
+
+
+def cmd_pentest(args) -> int:
+    client = make_client(load_config())
+
+    if args.pentest_command == "list":
+        projects = client.list_pentest_projects()
+        if args.json:
+            emit(projects, True)
+            return EXIT_OK
+        if not projects:
+            print("No pentest projects yet. Create one in the dashboard: Pentest > New project.")
+        for p in projects:
+            auth = p.get("authorization") or {}
+            window = f"authorized until {auth['window_end'][:16]}" if auth.get("window_end") else "not authorized"
+            print(f"  {p['id']}  {p['primary_host']:30s} {p['target_kind']:7s} {p['status']:10s} {window}")
+        return EXIT_OK
+
+    if args.pentest_command == "report":
+        report = client.pentest_report(args.run_id)
+        if args.json:
+            emit(report, True)
+            return EXIT_OK
+        print(f"Report for {report['target_host']} ({report['environment']}), "
+              f"signature {'valid' if report['signature_valid'] else 'DOES NOT VERIFY'}")
+        print(f"  {_counts(report)}")
+        for f in report.get("findings", []):
+            print(f"  [{f.get('severity', '?'):8s}] {f.get('title')}\n             {f.get('location')}")
+        # The website is the API's host without "api." (api.qopanza.com -> qopanza.com).
+        site = client.base_url.replace("://api.", "://", 1)
+        print(f"  Public summary to share: {site}/pentest/report/{report['slug']}")
+        return EXIT_OK
+
+    if args.pentest_command == "upload":
+        result = client.upload_app_build(_project_id(args), args.file)
+        run = result["run"]
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"Analysed {result['platform']} {result['app_id']} {result.get('version') or ''}".rstrip())
+            print(f"  run {run['id']}: {_counts(run)}")
+            if result.get("endpoints"):
+                print(f"  {len(result['endpoints'])} API endpoint(s) found; the next backend run tests them")
+        return _gate(run, args.fail_on)
+
+    # run
+    project = _project_id(args)
+    run = client.start_pentest(project)
+    if not args.json:
+        print(f"Started run {run['id']} on project {project}")
+    if args.no_wait:
+        if args.json:
+            emit(run, True)
+        return EXIT_OK
+
+    last = {"n": -1}
+
+    def progress(r: dict) -> None:
+        if not args.json and r["requests_made"] != last["n"]:
+            last["n"] = r["requests_made"]
+            print(f"  {r['status']:9s} {r['requests_made']} requests sent, {r['findings']} finding(s)", flush=True)
+
+    run = client.wait_for_pentest(run["id"], timeout=args.timeout, on_progress=progress)
+    if args.json:
+        emit(run, True)
+    else:
+        print(f"Run {run['status']}: {_counts(run)}")
+        if run["status"] == "completed":
+            print(f"  Signed report: qopanza pentest report {run['id']}")
+    if run["status"] != "completed":
+        return EXIT_ERROR
+    return _gate(run, args.fail_on)
+
+
 def cmd_compliance(args) -> int:
     client = make_client(load_config())
     report = client.compliance_report()
@@ -844,6 +939,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_zk.set_defaults(func=cmd_zk)
 
+    p_pentest = sub.add_parser(
+        "pentest",
+        help="Run a pentest under an authorization an admin signed in the dashboard",
+    )
+    pentest_sub = p_pentest.add_subparsers(dest="pentest_command", required=True)
+    pentest_sub.add_parser("list", help="Your pentest projects and whether each is authorized")
+    p_pt_run = pentest_sub.add_parser("run", help="Start an assessment and wait for it (for CI)")
+    p_pt_run.add_argument("--project", help="Project id (or QOPANZA_PENTEST_PROJECT)")
+    p_pt_run.add_argument("--no-wait", action="store_true", help="Start it and return at once")
+    p_pt_run.add_argument("--timeout", type=float, default=3600, help="Seconds to wait (default 3600)")
+    p_pt_run.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "info", "none"],
+                          default="high", help="Exit 2 when a finding is at or above this (default high)")
+    p_pt_report = pentest_sub.add_parser("report", help="The signed report for a run, with every finding")
+    p_pt_report.add_argument("run_id")
+    p_pt_upload = pentest_sub.add_parser("upload", help="Analyse a mobile app build (.apk or .ipa)")
+    p_pt_upload.add_argument("file")
+    p_pt_upload.add_argument("--project", help="Project id (or QOPANZA_PENTEST_PROJECT)")
+    p_pt_upload.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "info", "none"],
+                             default="high")
+    p_pentest.set_defaults(func=cmd_pentest)
+
     return parser
 
 
@@ -893,6 +1009,10 @@ def main(argv: list[str] | None = None) -> int:
             print(exc.code, file=sys.stderr)
             return EXIT_ERROR
         return int(exc.code or 0)
+    except BrokenPipeError:  # pragma: no cover
+        # Output piped into `head` or similar, which closed early: not an error.
+        sys.stderr.close()
+        return EXIT_OK
     except KeyboardInterrupt:  # pragma: no cover
         return EXIT_ERROR
 
