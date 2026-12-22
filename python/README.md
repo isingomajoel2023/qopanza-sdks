@@ -111,10 +111,30 @@ def refund(invoice_id: str, amount_minor: int) -> None: ...
 It signs in with the agent's ML-DSA key (the key never leaves the process),
 refreshes its short-lived credential before it expires, and fails closed.
 
-**Approvals.** When a request needs a person, `authorize` returns a decision
-with `needs_approval` and an `approval_id`. Once someone approves it in the
-dashboard, `agent.retry(decision)` sends the exact same request again; it
-works once. Don't poll: retrying before approval is refused and recorded.
+**Check the setup first.** `qopanza agent check` reads `QOPANZA_AGENT_ID`
+and `QOPANZA_AGENT_KEY`, says exactly what to fix if one is wrong (a key cut
+off while copying is the usual one), and signs in once. The agent's page in
+the dashboard then shows it as connected.
+
+**Approvals.** When a request needs a person, it shows up on the dashboard's
+Approvals tab. Pass `wait=True` and the call waits for their answer (up to
+15 minutes, or `wait=<seconds>`), and is an allow only if they approved this
+exact request:
+
+```python
+if agent.allowed("refund", "invoice:inv_123", {"amount_minor": 75000, "currency": "USD"}, wait=True):
+    issue_refund()
+```
+
+Waiting reads the approval's status, so it makes no decisions and opens no
+second approval. `guard(..., wait=True)` and `require(..., wait=True)` work
+the same way. Without `wait`, asking again with the same request is just as
+safe: it returns the same pending approval, then an allow once it is
+approved. Either way an approval lets exactly one request through.
+
+The first `import` builds liboqs once, which needs git, cmake and a C
+compiler (`apt-get install git cmake build-essential`, or `brew install
+cmake`).
 
 **Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
 `github_actions`, `gitlab_ci` or `google_cloud` and the helper fetches that

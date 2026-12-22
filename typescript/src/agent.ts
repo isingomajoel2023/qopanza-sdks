@@ -26,9 +26,16 @@
  *   where it runs, it also fetches that platform's identity token.
  * - **Asks**: `authorize` returns the signed decision. `allowed` is true only
  *   for an allow, and false on anything else, including a network error.
- * - **Approvals**: after a person approves a request in the dashboard,
- *   `retry(decision)` sends the exact same request again (it works once).
- *   Do not poll: an unapproved retry is refused and recorded.
+ * - **Approvals**: a request that needs a person shows up on the dashboard's
+ *   Approvals tab. Pass `{ wait: true }` and the call waits for the answer
+ *   (up to 15 minutes, or `{ wait: seconds }`), true only if they approved
+ *   this exact request:
+ *
+ *     if (await agent.allowed("refund", "invoice:inv_123", { amount_minor: 75000, currency: "USD" }, { wait: true })) { ... }
+ *
+ *   Waiting reads the approval's status; it makes no decisions and opens no
+ *   second approval. Without `wait`, asking again with the same request does
+ *   the same: the same pending approval, then an allow, once, after approval.
  *
  * Signing uses @noble/post-quantum (pure JavaScript, FIPS 204 ML-DSA-65),
  * loaded only when an agent signs in, and needs Node 20.19 or later.
@@ -40,6 +47,27 @@ export const DEFAULT_API = "https://api.qopanza.com";
 const DEFAULT_AUDIENCE = "qopanza";
 // Refresh this many seconds before expiry, so no request races its own credential.
 const REFRESH_MARGIN_SECONDS = 60;
+/** How long `{ wait: true }` waits for a person, in seconds. */
+export const DEFAULT_WAIT_SECONDS = 15 * 60;
+const POLL_FIRST = 2;
+const POLL_GROWTH = 1.5;
+const POLL_MAX = 15;
+const FINAL_APPROVAL_STATES = new Set(["approved", "denied", "expired", "consumed"]);
+
+/** `wait: true` waits up to DEFAULT_WAIT_SECONDS for a person; a number is seconds. */
+export interface WaitOption {
+  wait?: boolean | number;
+}
+
+export interface AuthorizeOptions extends WaitOption {
+  approvalId?: string;
+  idempotencyKey?: string;
+}
+
+function waitSeconds(wait: boolean | number | undefined): number {
+  if (wait === true) return DEFAULT_WAIT_SECONDS;
+  return typeof wait === "number" && wait > 0 ? wait : 0;
+}
 
 export type Parameters = Record<string, string | number | boolean>;
 export type Signer = (message: Uint8Array) => Uint8Array | Promise<Uint8Array>;
@@ -220,6 +248,8 @@ export class QopanzaAgent {
   private token: string | null = null;
   private expiresAt = 0;
   private signingIn: Promise<string> | null = null;
+  /** Seconds. Replaceable in tests. */
+  private sleep = (seconds: number) => new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
 
   constructor(options: QopanzaAgentOptions) {
     if (!options.identityId) {
@@ -329,33 +359,71 @@ export class QopanzaAgent {
     };
   }
 
-  /** Ask whether the agent may do `action` on `resource`. Money is whole cents (75000 is $750.00). */
-  authorize(
+  /**
+   * Ask whether the agent may do `action` on `resource`. Money is whole cents (75000 is $750.00).
+   * `{ wait: true }` (or seconds): if a person must approve, wait for their answer and return it.
+   */
+  async authorize(
     action: string,
     resource: string,
     parameters: Parameters = {},
-    options: { approvalId?: string; idempotencyKey?: string } = {},
+    options: AuthorizeOptions = {},
   ): Promise<Decision> {
     const request: AuthorizeRequest = { action, resource, parameters };
     if (options.approvalId) request.approval_id = options.approvalId;
     if (options.idempotencyKey) request.idempotency_key = options.idempotencyKey;
-    return this.ask(request);
+    const decision = await this.ask(request);
+    const timeout = waitSeconds(options.wait);
+    return timeout && decision.needsApproval ? this.waitForApproval(decision, { timeout }) : decision;
   }
 
   /** True only for an allow. Fails closed: any error, refusal or pending approval is false. */
-  async allowed(action: string, resource: string, parameters: Parameters = {}): Promise<boolean> {
+  async allowed(action: string, resource: string, parameters: Parameters = {}, options: WaitOption = {}): Promise<boolean> {
     try {
-      return (await this.authorize(action, resource, parameters)).allowed;
+      return (await this.authorize(action, resource, parameters, options)).allowed;
     } catch {
       return false;
     }
   }
 
   /** Like authorize, but throws NotAllowed unless the answer is an allow. */
-  async require(action: string, resource: string, parameters: Parameters = {}): Promise<Decision> {
-    const decision = await this.authorize(action, resource, parameters);
+  async require(action: string, resource: string, parameters: Parameters = {}, options: WaitOption = {}): Promise<Decision> {
+    const decision = await this.authorize(action, resource, parameters, options);
     if (!decision.allowed) throw new NotAllowed(decision);
     return decision;
+  }
+
+  /** pending, approved, denied, expired or consumed. Reading it decides nothing. */
+  async approvalStatus(approvalId: string): Promise<string> {
+    const send = async () =>
+      this.fetchFn(`${this.root}/v1/authorize/approvals/${encodeURIComponent(approvalId)}`, {
+        headers: { Authorization: `Bearer ${await this.credential()}` },
+      });
+    let resp = await send();
+    if (resp.status === 401) {
+      this.token = null;
+      resp = await send();
+    }
+    await raiseFor(resp);
+    return String(((await resp.json()) as { status: unknown }).status);
+  }
+
+  /**
+   * Wait until a person answers, then return Qopanza's signed answer for this exact request:
+   * an allow only if they approved it. If nobody answers within `timeout` seconds, the
+   * still-pending decision comes back (not allowed); asking again later picks it up.
+   */
+  async waitForApproval(decision: Decision, options: { timeout?: number } = {}): Promise<Decision> {
+    if (!decision.needsApproval || !decision.approvalId) return decision;
+    const deadline = Date.now() / 1000 + (options.timeout ?? DEFAULT_WAIT_SECONDS);
+    let interval = POLL_FIRST;
+    for (;;) {
+      if (FINAL_APPROVAL_STATES.has(await this.approvalStatus(decision.approvalId))) return this.retry(decision);
+      const left = deadline - Date.now() / 1000;
+      if (left <= 0) return decision;
+      await this.sleep(Math.min(interval, left));
+      interval = Math.min(interval * POLL_GROWTH, POLL_MAX);
+    }
   }
 
   /** After a person approved it: the exact same request, with its approval. Works once. */
@@ -369,13 +437,18 @@ export class QopanzaAgent {
   /** Wrap a tool so it runs only when Qopanza allows it; otherwise it throws NotAllowed. */
   guard<A extends unknown[], R>(
     action: string,
-    spec: { resource: string | ((...args: A) => string); parameters?: Parameters | ((...args: A) => Parameters) },
+    spec: {
+      resource: string | ((...args: A) => string);
+      parameters?: Parameters | ((...args: A) => Parameters);
+      /** Wait for a person when the action needs approval. */
+      wait?: boolean | number;
+    },
     fn: (...args: A) => R | Promise<R>,
   ): (...args: A) => Promise<R> {
     return async (...args: A) => {
       const resource = typeof spec.resource === "function" ? spec.resource(...args) : spec.resource;
       const parameters = typeof spec.parameters === "function" ? spec.parameters(...args) : (spec.parameters ?? {});
-      await this.require(action, resource, parameters);
+      await this.require(action, resource, parameters, { wait: spec.wait });
       return fn(...args);
     };
   }

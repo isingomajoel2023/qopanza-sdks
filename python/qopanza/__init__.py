@@ -23,4 +23,4 @@ from qopanza.client import QopanzaAPIError, QopanzaClient
 # submodule import to write `except` is a papercut on the first thing a
 # new user does after the happy path.
 __all__ = ["QopanzaAPIError", "QopanzaClient"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"

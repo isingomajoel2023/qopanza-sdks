@@ -36,6 +36,8 @@ class FakeAPI:
         self.expires_in = 900
         self.reject_token: str | None = None
         self.other: list[httpx.Request] = []
+        self.statuses: list[str] = []
+        self.status_reads: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -60,6 +62,10 @@ class FakeAPI:
                 "approval_id": "apr_1" if outcome == "approval_required" or body.get("approval_id") else None,
                 "request_hash": "h", "receipt": "{}", "signature": "c2ln", "signing_key_id": "k",
             })
+        if path.startswith("/v1/authorize/approvals/"):
+            self.status_reads.append(path.rsplit("/", 1)[1])
+            status = self.statuses.pop(0) if self.statuses else "pending"
+            return httpx.Response(200, json={"approval_id": "apr_1", "status": status})
         self.other.append(request)
         if "ACTIONS" in str(request.url) or "token.actions" in request.url.host:
             return httpx.Response(200, json={"value": "gh-oidc-token"})
@@ -283,3 +289,95 @@ def test_the_async_agent_does_the_same():
         await agent.aclose()
 
     asyncio.run(run())
+
+
+# ---- Waiting for a person ----------------------------------------------------------------
+
+
+def _waiting_agent(api: FakeAPI, clock: list[float]) -> QopanzaAgent:
+    agent = _agent(api)
+    agent._sleep = clock.append  # type: ignore[assignment]
+    return agent
+
+
+REFUND = ("refund", "invoice:inv_9", {"amount_minor": 75000, "currency": "USD"})
+
+
+def test_wait_reads_the_status_until_approved_then_asks_once_more():
+    api = FakeAPI()
+    api.outcomes = ["approval_required", "allow"]
+    api.statuses = ["pending", "pending", "approved"]
+    slept: list[float] = []
+    agent = _waiting_agent(api, slept)
+
+    assert agent.allowed(*REFUND, wait=True) is True
+    # Asked once, waited by reading the status (no decisions made), then asked again.
+    assert [b.get("approval_id") for _, b in api.authorizes] == [None, "apr_1"]
+    assert api.status_reads == ["apr_1", "apr_1", "apr_1"]
+    assert {k: v for k, v in api.authorizes[1][1].items() if k != "approval_id"} == api.authorizes[0][1]
+    # Backs off between looks.
+    assert slept == [2.0, 3.0]
+
+
+def test_a_person_saying_no_returns_the_signed_deny():
+    api = FakeAPI()
+    api.outcomes = ["approval_required", "deny"]
+    api.statuses = ["denied"]
+    agent = _waiting_agent(api, [])
+    decision = agent.authorize(*REFUND, wait=True)
+    assert decision.outcome == "deny" and decision.allowed is False
+    with pytest.raises(NotAllowed):
+        api.outcomes = ["approval_required", "deny"]
+        api.statuses = ["denied"]
+        agent.require(*REFUND, wait=True)
+
+
+def test_nobody_answering_in_time_is_not_an_allow():
+    api = FakeAPI()
+    api.outcomes = ["approval_required"]
+    agent = _waiting_agent(api, [])
+    decision = agent.authorize(*REFUND, wait=0.001)
+    assert decision.needs_approval and decision.allowed is False
+    assert len(api.authorizes) == 1  # no second decision
+
+
+def test_without_wait_nothing_waits():
+    api = FakeAPI()
+    api.outcomes = ["approval_required"]
+    agent = _waiting_agent(api, [])
+    assert agent.allowed(*REFUND) is False
+    assert api.status_reads == []
+
+
+def test_a_guard_can_wait_for_a_person():
+    api = FakeAPI()
+    api.outcomes = ["approval_required", "allow"]
+    api.statuses = ["approved"]
+    agent = _waiting_agent(api, [])
+    ran = []
+
+    @agent.guard("refund", resource=lambda invoice_id, **_: f"invoice:{invoice_id}", wait=True)
+    def refund(invoice_id: str) -> None:
+        ran.append(invoice_id)
+
+    refund("inv_9")
+    assert ran == ["inv_9"]
+
+
+def test_the_async_agent_waits_too():
+    api = FakeAPI()
+    api.outcomes = ["approval_required", "allow"]
+    api.statuses = ["pending", "approved"]
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    async def run() -> bool:
+        agent = AsyncQopanzaAgent("agent-1", signer=lambda m: SIGNATURE, base_url="https://api.test",
+                                  http_client=httpx.AsyncClient(transport=httpx.MockTransport(api)))
+        agent._sleep = fake_sleep  # type: ignore[assignment]
+        return await agent.allowed(*REFUND, wait=True)
+
+    assert asyncio.run(run()) is True
+    assert slept == [2.0] and api.status_reads == ["apr_1", "apr_1"]

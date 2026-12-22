@@ -25,10 +25,18 @@ What it does for you:
   ``allowed`` returns ``True`` only for an allow, and ``False`` on anything
   else, including a network error: it fails closed.
 * **Approvals.** A request that needs a person comes back with an
-  ``approval_id``. Once someone has approved it in the dashboard, call
-  ``retry(decision)``: it sends the exact same request again, which is the
-  only request the approval covers, and it works once. Do not poll; an
-  unapproved retry is refused and recorded.
+  ``approval_id`` and shows up on the dashboard's Approvals tab. Pass
+  ``wait=True`` and the call waits for the answer (up to 15 minutes, or
+  ``wait=<seconds>``), then returns it, which is ``True`` / an allow only
+  if a person approved this exact request:
+
+      if agent.allowed("refund", "invoice:inv_123", {"amount_minor": 75000, "currency": "USD"}, wait=True):
+          issue_refund()
+
+  Waiting reads the approval's status; it makes no decisions and opens no
+  second approval. Without ``wait``, asking again with the same request
+  does the same thing: it returns the same pending approval, and goes ahead
+  once after a person approved it.
 
 Needs the native ML-DSA library: ``pip install 'qopanza[agent]'``.
 ``AsyncQopanzaAgent`` is the same for asyncio code.
@@ -52,6 +60,7 @@ import httpx
 from qopanza.client import DEFAULT_BASE_URL, QopanzaAPIError
 
 __all__ = [
+    "DEFAULT_WAIT_SECONDS",
     "AgentConfigError",
     "AsyncQopanzaAgent",
     "Attestation",
@@ -69,12 +78,18 @@ DEFAULT_AUDIENCE = "qopanza"
 # Refresh this long before the credential expires, so a request never
 # races its own expiry.
 REFRESH_MARGIN_SECONDS = 60
+# How long ``wait=True`` waits for a person, and how often it looks.
+DEFAULT_WAIT_SECONDS = 15 * 60
+_POLL_FIRST, _POLL_GROWTH, _POLL_MAX = 2.0, 1.5, 15.0
+_FINAL_APPROVAL_STATES = ("approved", "denied", "expired", "consumed")
 
 _MISSING_LIBOQS = (
     "Signing in as an agent needs the native ML-DSA library (liboqs). Install it with:\n"
     "  pip install 'qopanza[agent]'\n"
-    "The first install builds native liboqs (needs cmake + a C compiler), or use the "
-    "qopanza/python base image which ships it prebuilt."
+    "The first import builds liboqs once, which needs git, cmake and a C compiler:\n"
+    "  Debian/Ubuntu: apt-get install -y git cmake build-essential\n"
+    "  macOS:         brew install cmake\n"
+    "Then check the setup with: qopanza agent check"
 )
 
 Parameters = Mapping[str, Union[str, int, bool]]
@@ -355,6 +370,15 @@ class _Base:
         return {**decision.request, "approval_id": decision.approval_id}
 
 
+def _wait_seconds(wait: Union[bool, float, None]) -> Optional[float]:
+    """``wait=True`` is the default wait; a number is seconds; False or 0 is no wait."""
+    if wait is True:
+        return float(DEFAULT_WAIT_SECONDS)
+    if not wait:
+        return None
+    return float(wait)
+
+
 def _resolve(value: Any, args: tuple, kwargs: dict) -> Any:
     """A guard's resource or parameters: a fixed value, or computed from the call's arguments."""
     return value(*args, **kwargs) if callable(value) else value
@@ -372,6 +396,7 @@ class QopanzaAgent(_Base):
         self._http = http_client or httpx.Client(timeout=timeout)
         self._owns_http = http_client is None
         self._lock = threading.Lock()
+        self._sleep = time.sleep
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "QopanzaAgent":
@@ -398,9 +423,46 @@ class QopanzaAgent(_Base):
         return self._decision(resp, body)
 
     def authorize(self, action: str, resource: str, parameters: Optional[Parameters] = None, *,
-                  approval_id: Optional[str] = None, idempotency_key: Optional[str] = None) -> Decision:
-        """Ask whether the agent may do `action` on `resource`. Money is whole cents (75000 is $750.00)."""
-        return self._ask(self._request(action, resource, parameters, approval_id, idempotency_key))
+                  approval_id: Optional[str] = None, idempotency_key: Optional[str] = None,
+                  wait: Union[bool, float] = False) -> Decision:
+        """Ask whether the agent may do `action` on `resource`. Money is whole cents (75000 is $750.00).
+
+        ``wait=True`` (or seconds): if a person must approve, wait for their answer and return it.
+        """
+        decision = self._ask(self._request(action, resource, parameters, approval_id, idempotency_key))
+        timeout = _wait_seconds(wait)
+        if timeout and decision.needs_approval:
+            return self.wait_for_approval(decision, timeout=timeout)
+        return decision
+
+    def approval_status(self, approval_id: str) -> str:
+        """pending, approved, denied, expired or consumed. Reading it decides nothing."""
+        url = f"{self._root}/v1/authorize/approvals/{approval_id}"
+        resp = self._http.get(url, headers={"Authorization": f"Bearer {self.credential()}"})
+        if resp.status_code == 401:
+            self._token = None
+            resp = self._http.get(url, headers={"Authorization": f"Bearer {self.credential()}"})
+        _raise_for(resp)
+        return resp.json()["status"]
+
+    def wait_for_approval(self, decision: Decision, *, timeout: float = DEFAULT_WAIT_SECONDS) -> Decision:
+        """Wait until a person answers, then return Qopanza's signed answer for this exact request.
+
+        An allow only if they approved it. If nobody answers within ``timeout`` seconds, the
+        still-pending decision comes back (not allowed); asking again later picks it up.
+        """
+        if not decision.needs_approval:
+            return decision
+        deadline = time.monotonic() + timeout
+        interval = _POLL_FIRST
+        while True:
+            if self.approval_status(decision.approval_id) in _FINAL_APPROVAL_STATES:  # type: ignore[arg-type]
+                return self.retry(decision)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return decision
+            self._sleep(min(interval, left))
+            interval = min(interval * _POLL_GROWTH, _POLL_MAX)
 
     def allowed(self, action: str, resource: str, parameters: Optional[Parameters] = None, **kw: Any) -> bool:
         """True only for an allow. Fails closed: any error, refusal or pending approval is False."""
@@ -420,12 +482,17 @@ class QopanzaAgent(_Base):
         """After a person approved it: the exact same request, with its approval. Works once."""
         return self._ask(self._retry_request(decision))
 
-    def guard(self, action: str, *, resource: Any, parameters: Any = None) -> Callable:
-        """Decorate a tool function so it runs only when Qopanza allows it; otherwise NotAllowed is raised."""
+    def guard(self, action: str, *, resource: Any, parameters: Any = None,
+              wait: Union[bool, float] = False) -> Callable:
+        """Decorate a tool function so it runs only when Qopanza allows it; otherwise NotAllowed is raised.
+
+        ``wait=True``: when a person must approve, wait for them before running (or raising).
+        """
         def wrap(fn: Callable) -> Callable:
             @functools.wraps(fn)
             def guarded(*args: Any, **kwargs: Any) -> Any:
-                self.require(action, _resolve(resource, args, kwargs), _resolve(parameters, args, kwargs))
+                self.require(action, _resolve(resource, args, kwargs), _resolve(parameters, args, kwargs),
+                             wait=wait)
                 return fn(*args, **kwargs)
             return guarded
         return wrap
@@ -450,6 +517,7 @@ class AsyncQopanzaAgent(_Base):
         self._http = http_client or httpx.AsyncClient(timeout=timeout)
         self._owns_http = http_client is None
         self._lock = asyncio.Lock()
+        self._sleep = asyncio.sleep
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "AsyncQopanzaAgent":
@@ -473,8 +541,36 @@ class AsyncQopanzaAgent(_Base):
         return self._decision(resp, body)
 
     async def authorize(self, action: str, resource: str, parameters: Optional[Parameters] = None, *,
-                        approval_id: Optional[str] = None, idempotency_key: Optional[str] = None) -> Decision:
-        return await self._ask(self._request(action, resource, parameters, approval_id, idempotency_key))
+                        approval_id: Optional[str] = None, idempotency_key: Optional[str] = None,
+                        wait: Union[bool, float] = False) -> Decision:
+        decision = await self._ask(self._request(action, resource, parameters, approval_id, idempotency_key))
+        timeout = _wait_seconds(wait)
+        if timeout and decision.needs_approval:
+            return await self.wait_for_approval(decision, timeout=timeout)
+        return decision
+
+    async def approval_status(self, approval_id: str) -> str:
+        url = f"{self._root}/v1/authorize/approvals/{approval_id}"
+        resp = await self._http.get(url, headers={"Authorization": f"Bearer {await self.credential()}"})
+        if resp.status_code == 401:
+            self._token = None
+            resp = await self._http.get(url, headers={"Authorization": f"Bearer {await self.credential()}"})
+        _raise_for(resp)
+        return resp.json()["status"]
+
+    async def wait_for_approval(self, decision: Decision, *, timeout: float = DEFAULT_WAIT_SECONDS) -> Decision:
+        if not decision.needs_approval:
+            return decision
+        deadline = time.monotonic() + timeout
+        interval = _POLL_FIRST
+        while True:
+            if await self.approval_status(decision.approval_id) in _FINAL_APPROVAL_STATES:  # type: ignore[arg-type]
+                return await self.retry(decision)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return decision
+            await self._sleep(min(interval, left))
+            interval = min(interval * _POLL_GROWTH, _POLL_MAX)
 
     async def allowed(self, action: str, resource: str, parameters: Optional[Parameters] = None, **kw: Any) -> bool:
         try:
@@ -492,7 +588,8 @@ class AsyncQopanzaAgent(_Base):
     async def retry(self, decision: Decision) -> Decision:
         return await self._ask(self._retry_request(decision))
 
-    def guard(self, action: str, *, resource: Any, parameters: Any = None) -> Callable:
+    def guard(self, action: str, *, resource: Any, parameters: Any = None,
+              wait: Union[bool, float] = False) -> Callable:
         """Decorate an async tool function so it runs only when Qopanza allows it."""
         def wrap(fn: Callable) -> Callable:
             if not inspect.iscoroutinefunction(fn):
@@ -500,7 +597,8 @@ class AsyncQopanzaAgent(_Base):
 
             @functools.wraps(fn)
             async def guarded(*args: Any, **kwargs: Any) -> Any:
-                await self.require(action, _resolve(resource, args, kwargs), _resolve(parameters, args, kwargs))
+                await self.require(action, _resolve(resource, args, kwargs), _resolve(parameters, args, kwargs),
+                                   wait=wait)
                 return await fn(*args, **kwargs)
             return guarded
         return wrap

@@ -18,6 +18,7 @@
     qopanza cert issue --common-name Y issue a leaf from it
     qopanza zk keygen                  generate a keypair locally (never uploaded)
     qopanza zk encrypt --key k.json    encrypt on this machine only
+    qopanza agent check                check an AI agent's settings and sign it in
 
 Talks to https://api.qopanza.com. To reach a backend you run yourself,
 `qopanza login --base-url http://localhost:8000`, or set
@@ -38,6 +39,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -538,6 +540,79 @@ def cmd_zk(args) -> int:
     return EXIT_ERROR
 
 
+# ML-DSA-65 private keys are always this long (FIPS 204).
+_AGENT_KEY_BYTES = 4032
+
+
+def cmd_agent(args) -> int:
+    """`qopanza agent check`: everything an agent needs, checked in order,
+    each failure saying exactly what to fix. Signs in for real; makes no
+    decision and records nothing but the sign-in itself."""
+    import base64
+    import binascii
+
+    def ok(text: str) -> None:
+        print(f"  [ok] {text}")
+
+    def bad(text: str, fix: str) -> int:
+        print(f"  [!!] {text}")
+        for line in fix.splitlines():
+            print(f"       {line}")
+        return EXIT_ERROR
+
+    print("Checking this AI agent's connection to Qopanza\n")
+    identity_id = os.environ.get("QOPANZA_AGENT_ID", "").strip()
+    raw_key = os.environ.get("QOPANZA_AGENT_KEY", "").strip()
+    base_url = os.environ.get("QOPANZA_BASE_URL", DEFAULT_BASE_URL)
+    if not identity_id:
+        return bad("QOPANZA_AGENT_ID is not set.",
+                   "Copy the agent's ID from Access & agents -> Agents (the Copy ID link next to its name).")
+    ok(f"QOPANZA_AGENT_ID is set ({identity_id})")
+    if not raw_key:
+        return bad("QOPANZA_AGENT_KEY is not set.",
+                   "It is the private key shown once when you registered the agent.\n"
+                   "Lost it? Register the agent again (and revoke the old one): Qopanza never keeps it.")
+    try:
+        key = base64.b64decode(raw_key, validate=True)
+    except (binascii.Error, ValueError):
+        return bad("QOPANZA_AGENT_KEY is not valid base64.",
+                   "Copy the whole key again, with nothing added or cut. Quotes around it are fine in a .env file.")
+    if len(key) != _AGENT_KEY_BYTES:
+        return bad(f"QOPANZA_AGENT_KEY is {len(key)} bytes; an ML-DSA-65 private key is {_AGENT_KEY_BYTES}.",
+                   "It was probably cut off while copying. Use the Copy button next to the key.")
+    ok("QOPANZA_AGENT_KEY is a complete ML-DSA-65 private key")
+
+    from qopanza import agent as agent_module
+
+    try:
+        signer = agent_module._liboqs_signer(key)
+        signer(b"qopanza agent check")
+    except agent_module.AgentConfigError as exc:
+        return bad("The ML-DSA library (liboqs) is not available.", str(exc))
+    except Exception as exc:  # noqa: BLE001 - any failure here is the native library's
+        return bad("ML-DSA signing failed on this machine.", f"{type(exc).__name__}: {exc}")
+    ok("ML-DSA signing works on this machine")
+
+    try:
+        qa = agent_module.QopanzaAgent.from_env(signer=signer)
+    except agent_module.AgentConfigError as exc:
+        return bad("The agent's settings are incomplete.", str(exc))
+    try:
+        qa.credential()
+    except QopanzaAPIError as exc:
+        return bad(f"Qopanza refused the sign-in ({exc.status_code}).", str(exc))
+    except httpx.HTTPError as exc:
+        return bad(f"Could not reach {base_url}.",
+                   f"{exc}\nCheck QOPANZA_BASE_URL and that this machine can reach it over HTTPS.")
+    finally:
+        qa.close()
+    minutes = max(1, int((qa._expires_at - time.time()) / 60))
+    ok(f"Signed in to {base_url} (credential valid for {minutes} min, renewed automatically)")
+    print("\nAll set. The dashboard now shows when this agent last signed in.")
+    print("In your code, ask right before each action:  agent.allowed(action, resource, parameters)")
+    return EXIT_OK
+
+
 def cmd_audit(args) -> int:
     client = make_client(load_config())
 
@@ -667,6 +742,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_migrate.set_defaults(func=cmd_migrate)
 
     sub.add_parser("compliance", help="Compliance report").set_defaults(func=cmd_compliance)
+
+    p_agent = sub.add_parser("agent", help="An AI agent signing in to Qopanza")
+    agent_sub = p_agent.add_subparsers(dest="agent_command", required=True)
+    agent_sub.add_parser(
+        "check", help="Check QOPANZA_AGENT_ID / QOPANZA_AGENT_KEY and sign in once (decides nothing)"
+    )
+    p_agent.set_defaults(func=cmd_agent)
 
     p_threats = sub.add_parser(
         "threats", help="Behavioural anomalies in this account's audit history"

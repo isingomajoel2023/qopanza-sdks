@@ -51,10 +51,22 @@ It signs in with the agent's ML-DSA key (the key never leaves the process),
 refreshes its short-lived credential before it expires, shares one sign-in
 between concurrent calls, and fails closed.
 
-**Approvals.** When a request needs a person, `authorize` returns a decision
-with `needsApproval` and an `approvalId`. Once someone approves it in the
-dashboard, `agent.retry(decision)` sends the exact same request again; it
-works once. Don't poll: retrying before approval is refused and recorded.
+**Approvals.** When a request needs a person, it shows up on the dashboard's
+Approvals tab. Pass `{ wait: true }` and the call waits for their answer (up
+to 15 minutes, or `{ wait: seconds }`), true only if they approved this exact
+request:
+
+```ts
+if (await agent.allowed("refund", "invoice:inv_123", { amount_minor: 75000, currency: "USD" }, { wait: true })) {
+  await issueRefund();
+}
+```
+
+Waiting reads the approval's status, so it makes no decisions and opens no
+second approval. `require` and `guard` take the same option. Without `wait`,
+asking again with the same request is just as safe: it returns the same
+pending approval, then an allow once it is approved. Either way an approval
+lets exactly one request through.
 
 **Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
 `github_actions`, `gitlab_ci` or `google_cloud` (or pass

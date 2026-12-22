@@ -1,6 +1,6 @@
 {
   "name": "qopanza",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript/JavaScript client for the Qopanza API",
   "license": "Apache-2.0",
   "author": "Gsente LLC",

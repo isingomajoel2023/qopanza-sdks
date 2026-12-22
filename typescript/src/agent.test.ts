@@ -20,6 +20,8 @@ function fakeApi() {
     rejectToken: null as string | null,
     other: [] as { url: string; headers: Record<string, string> }[],
     down: false,
+    statuses: [] as string[],
+    statusReads: [] as string[],
     fetch: async (url: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
       const u = String(url);
       if (api.down) throw new TypeError("fetch failed");
@@ -46,6 +48,10 @@ function fakeApi() {
           signature: "c2ln",
           signing_key_id: "k",
         });
+      }
+      if (u.includes("/v1/authorize/approvals/")) {
+        api.statusReads.push(u.split("/").pop() as string);
+        return Response.json({ approval_id: "apr_1", status: api.statuses.shift() ?? "pending" });
       }
       api.other.push({ url: u, headers });
       return Response.json({ value: "gh-oidc-token" });
@@ -228,4 +234,72 @@ test("fromEnv says what is missing", () => {
   } finally {
     process.env = saved;
   }
+});
+
+// ---- Waiting for a person --------------------------------------------------------------
+
+const REFUND: [string, string, Record<string, number | string>] = [
+  "refund",
+  "invoice:inv_9",
+  { amount_minor: 75000, currency: "USD" },
+];
+
+function waiting(api: ReturnType<typeof fakeApi>, slept: number[]) {
+  const a = agent(api);
+  (a as unknown as { sleep: (s: number) => Promise<void> }).sleep = async (s: number) => {
+    slept.push(s);
+  };
+  return a;
+}
+
+test("wait reads the status until approved, then asks once more", async () => {
+  const api = fakeApi();
+  api.outcomes = ["approval_required", "allow"];
+  api.statuses = ["pending", "pending", "approved"];
+  const slept: number[] = [];
+  assert.equal(await waiting(api, slept).allowed(...REFUND, { wait: true }), true);
+  assert.deepEqual(api.authorizes.map((a) => a.body.approval_id), [undefined, "apr_1"]);
+  assert.deepEqual(api.statusReads, ["apr_1", "apr_1", "apr_1"]);
+  assert.deepEqual(slept, [2, 3]);
+});
+
+test("a person saying no comes back as the signed deny", async () => {
+  const api = fakeApi();
+  api.outcomes = ["approval_required", "deny"];
+  api.statuses = ["denied"];
+  const decision = await waiting(api, []).authorize(...REFUND, { wait: true });
+  assert.equal(decision.outcome, "deny");
+  assert.equal(decision.allowed, false);
+});
+
+test("nobody answering in time is not an allow, and makes no second decision", async () => {
+  const api = fakeApi();
+  api.outcomes = ["approval_required"];
+  const decision = await waiting(api, []).authorize(...REFUND, { wait: 0.001 });
+  assert.equal(decision.needsApproval, true);
+  assert.equal(decision.allowed, false);
+  assert.equal(api.authorizes.length, 1);
+});
+
+test("without wait nothing waits", async () => {
+  const api = fakeApi();
+  api.outcomes = ["approval_required"];
+  assert.equal(await waiting(api, []).allowed(...REFUND), false);
+  assert.deepEqual(api.statusReads, []);
+});
+
+test("a guard can wait for a person", async () => {
+  const api = fakeApi();
+  api.outcomes = ["approval_required", "allow"];
+  api.statuses = ["approved"];
+  const ran: string[] = [];
+  const refund = waiting(api, []).guard(
+    "refund",
+    { resource: (id: string) => `invoice:${id}`, wait: true },
+    async (id: string) => {
+      ran.push(id);
+    },
+  );
+  await refund("inv_9");
+  assert.deepEqual(ran, ["inv_9"]);
 });
