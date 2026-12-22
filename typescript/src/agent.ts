@@ -105,6 +105,16 @@ export interface Decision {
   request: AuthorizeRequest;
 }
 
+/** What /v1/inspect found in content an agent is about to read or send. */
+export interface Inspection {
+  verdict: "clean" | "review" | "block";
+  blocked: boolean;
+  findings: Record<string, unknown>[];
+  note: string;
+  /** Outbound only: the content with each finding replaced. */
+  redacted: string | null;
+}
+
 export class NotAllowed extends Error {
   constructor(public readonly decision: Decision) {
     super(`${decision.outcome}: ${decision.reason}`);
@@ -391,6 +401,42 @@ export class QopanzaAgent {
     const decision = await this.authorize(action, resource, parameters, options);
     if (!decision.allowed) throw new NotAllowed(decision);
     return decision;
+  }
+
+  private async inspect(body: Record<string, unknown>): Promise<Inspection> {
+    const send = async () =>
+      this.fetchFn(`${this.root}/v1/inspect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await this.credential()}` },
+        body: JSON.stringify(body),
+      });
+    let resp = await send();
+    if (resp.status === 401) {
+      this.token = null;
+      resp = await send();
+    }
+    await raiseFor(resp);
+    const d = (await resp.json()) as Record<string, unknown>;
+    return {
+      verdict: d.verdict as Inspection["verdict"],
+      blocked: d.verdict === "block",
+      findings: (d.findings as Record<string, unknown>[]) ?? [],
+      note: String(d.note ?? ""),
+      redacted: (d.redacted as string | null) ?? null,
+    };
+  }
+
+  /**
+   * Before the agent reads it (a page, an email, a document, a tool result): instructions hidden in it?
+   * `blocked` means do not pass it to the model. Pattern-based: keep each action behind `authorize` too.
+   */
+  inspectInbound(content: string, options: { source?: string } = {}): Promise<Inspection> {
+    return this.inspect({ content, direction: "inbound", ...(options.source ? { source: options.source } : {}) });
+  }
+
+  /** Before the agent sends it: secrets or personal data in it? `redacted` is the safe version. */
+  inspectOutbound(content: string, options: { ignore?: string[] } = {}): Promise<Inspection> {
+    return this.inspect({ content, direction: "outbound", ...(options.ignore?.length ? { ignore: options.ignore } : {}) });
   }
 
   /** pending, approved, denied, expired or consumed. Reading it decides nothing. */

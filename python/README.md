@@ -136,6 +136,12 @@ The first `import` builds liboqs once, which needs git, cmake and a C
 compiler (`apt-get install git cmake build-essential`, or `brew install
 cmake`).
 
+**Check what it reads and sends.** `agent.inspect_inbound(page, source="web")`
+looks for instructions hidden in content before the model reads it, and
+`agent.inspect_outbound(reply)` finds secrets and personal data and gives a
+`.redacted` version. Both are pattern-based: they lower the risk, and
+`allowed` stays the check that makes an action safe.
+
 **Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
 `github_actions`, `gitlab_ci` or `google_cloud` and the helper fetches that
 platform's identity token on every sign-in (or pass

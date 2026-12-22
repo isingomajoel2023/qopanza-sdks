@@ -68,6 +68,12 @@ asking again with the same request is just as safe: it returns the same
 pending approval, then an allow once it is approved. Either way an approval
 lets exactly one request through.
 
+**Check what it reads and sends.** `agent.inspectInbound(page, { source: "web" })`
+looks for instructions hidden in content before the model reads it, and
+`agent.inspectOutbound(reply)` finds secrets and personal data and gives a
+`redacted` version. Both are pattern-based: they lower the risk, and
+`allowed` stays the check that makes an action safe.
+
 **Tied to where it runs.** Set `QOPANZA_ATTESTATION_PLATFORM` to
 `github_actions`, `gitlab_ci` or `google_cloud` (or pass
 `attestation: new GitHubActions()` and so on), and pass `signer` to sign with a

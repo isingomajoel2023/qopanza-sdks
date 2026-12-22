@@ -24,6 +24,7 @@ export {
   type AuthorizeOptions,
   type WaitOption,
   type Decision,
+  type Inspection,
   type Parameters,
   type QopanzaAgentOptions,
   type Signer,

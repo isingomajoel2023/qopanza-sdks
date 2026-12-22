@@ -68,6 +68,7 @@ __all__ = [
     "GitHubActions",
     "GitLabCI",
     "GoogleCloud",
+    "Inspection",
     "NotAllowed",
     "QopanzaAgent",
     "exchange_statement",
@@ -128,6 +129,34 @@ class Decision:
     @property
     def needs_approval(self) -> bool:
         return self.outcome == "approval_required"
+
+
+@dataclass(frozen=True)
+class Inspection:
+    """What /v1/inspect found in content an agent is about to read or send."""
+
+    verdict: str  # "clean" | "review" | "block"
+    findings: list
+    note: str
+    redacted: Optional[str] = None  # outbound only: the content with each finding replaced
+
+    @property
+    def blocked(self) -> bool:
+        return self.verdict == "block"
+
+
+def _inspection(data: dict) -> Inspection:
+    return Inspection(verdict=data["verdict"], findings=list(data.get("findings") or []),
+                      note=data.get("note", ""), redacted=data.get("redacted"))
+
+
+def _inspect_body(content: str, direction: str, source: Optional[str], ignore: Optional[list]) -> dict:
+    body: dict[str, Any] = {"content": content, "direction": direction}
+    if source:
+        body["source"] = source
+    if ignore:
+        body["ignore"] = list(ignore)
+    return body
 
 
 def exchange_statement(identity_id: str, audience: str, nonce: str, issued_at: int) -> bytes:
@@ -435,6 +464,27 @@ class QopanzaAgent(_Base):
             return self.wait_for_approval(decision, timeout=timeout)
         return decision
 
+    def _inspect(self, body: dict) -> Inspection:
+        url = f"{self._root}/v1/inspect"
+        resp = self._http.post(url, json=body, headers={"Authorization": f"Bearer {self.credential()}"})
+        if resp.status_code == 401:
+            self._token = None
+            resp = self._http.post(url, json=body, headers={"Authorization": f"Bearer {self.credential()}"})
+        _raise_for(resp)
+        return _inspection(resp.json())
+
+    def inspect_inbound(self, content: str, *, source: Optional[str] = None) -> Inspection:
+        """Before the agent reads it (a page, an email, a document, a tool result): instructions hidden in it?
+
+        ``.blocked`` means do not pass it to the model. Pattern-based: it lowers the risk; keep each
+        action behind ``authorize`` too.
+        """
+        return self._inspect(_inspect_body(content, "inbound", source, None))
+
+    def inspect_outbound(self, content: str, *, ignore: Optional[list] = None) -> Inspection:
+        """Before the agent sends it: secrets or personal data in it? ``.redacted`` is the safe version."""
+        return self._inspect(_inspect_body(content, "outbound", None, ignore))
+
     def approval_status(self, approval_id: str) -> str:
         """pending, approved, denied, expired or consumed. Reading it decides nothing."""
         url = f"{self._root}/v1/authorize/approvals/{approval_id}"
@@ -548,6 +598,22 @@ class AsyncQopanzaAgent(_Base):
         if timeout and decision.needs_approval:
             return await self.wait_for_approval(decision, timeout=timeout)
         return decision
+
+    async def _inspect(self, body: dict) -> Inspection:
+        url = f"{self._root}/v1/inspect"
+        resp = await self._http.post(url, json=body, headers={"Authorization": f"Bearer {await self.credential()}"})
+        if resp.status_code == 401:
+            self._token = None
+            resp = await self._http.post(url, json=body,
+                                         headers={"Authorization": f"Bearer {await self.credential()}"})
+        _raise_for(resp)
+        return _inspection(resp.json())
+
+    async def inspect_inbound(self, content: str, *, source: Optional[str] = None) -> Inspection:
+        return await self._inspect(_inspect_body(content, "inbound", source, None))
+
+    async def inspect_outbound(self, content: str, *, ignore: Optional[list] = None) -> Inspection:
+        return await self._inspect(_inspect_body(content, "outbound", None, ignore))
 
     async def approval_status(self, approval_id: str) -> str:
         url = f"{self._root}/v1/authorize/approvals/{approval_id}"
