@@ -106,6 +106,9 @@ export interface Decision {
 }
 
 /** What /v1/inspect found in content an agent is about to read or send. */
+/** Where inbound content came from, for `inspectInbound(..., { source })`. */
+export type InspectSource = "web" | "email" | "document" | "tool_result" | "user" | "other";
+
 export interface Inspection {
   verdict: "clean" | "review" | "block";
   blocked: boolean;
@@ -428,9 +431,10 @@ export class QopanzaAgent {
 
   /**
    * Before the agent reads it (a page, an email, a document, a tool result): instructions hidden in it?
+   * `source` is one of "web", "email", "document", "tool_result", "user" or "other".
    * `blocked` means do not pass it to the model. Pattern-based: keep each action behind `authorize` too.
    */
-  inspectInbound(content: string, options: { source?: string } = {}): Promise<Inspection> {
+  inspectInbound(content: string, options: { source?: InspectSource } = {}): Promise<Inspection> {
     return this.inspect({ content, direction: "inbound", ...(options.source ? { source: options.source } : {}) });
   }
 

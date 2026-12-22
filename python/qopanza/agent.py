@@ -53,7 +53,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Optional, Union
+from typing import Any, Callable, Literal, Mapping, Optional, Union
 
 import httpx
 
@@ -143,6 +143,10 @@ class Inspection:
     @property
     def blocked(self) -> bool:
         return self.verdict == "block"
+
+
+# Where inbound content came from, for inspect_inbound(source=...).
+Source = Literal["web", "email", "document", "tool_result", "user", "other"]
 
 
 def _inspection(data: dict) -> Inspection:
@@ -473,8 +477,10 @@ class QopanzaAgent(_Base):
         _raise_for(resp)
         return _inspection(resp.json())
 
-    def inspect_inbound(self, content: str, *, source: Optional[str] = None) -> Inspection:
+    def inspect_inbound(self, content: str, *, source: Optional[Source] = None) -> Inspection:
         """Before the agent reads it (a page, an email, a document, a tool result): instructions hidden in it?
+
+        ``source`` is one of "web", "email", "document", "tool_result", "user" or "other".
 
         ``.blocked`` means do not pass it to the model. Pattern-based: it lowers the risk; keep each
         action behind ``authorize`` too.
@@ -617,7 +623,7 @@ class AsyncQopanzaAgent(_Base):
         _raise_for(resp)
         return _inspection(resp.json())
 
-    async def inspect_inbound(self, content: str, *, source: Optional[str] = None) -> Inspection:
+    async def inspect_inbound(self, content: str, *, source: Optional[Source] = None) -> Inspection:
         return await self._inspect(_inspect_body(content, "inbound", source, None))
 
     async def inspect_outbound(self, content: str, *, ignore: Optional[list] = None) -> Inspection:
