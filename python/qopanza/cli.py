@@ -166,6 +166,16 @@ def cmd_scan(args) -> int:
         print(f"\nScan failed: {run.get('error')}", file=sys.stderr)
         return EXIT_ERROR
 
+    if args.fail_on and getattr(args, "new_only", False):
+        # Fail on risk this build added, compared with the previous scan of
+        # the same target (Continuous Security Intelligence, Startup plan).
+        result = client.gate(run["id"], args.fail_on)
+        if not args.json:
+            print(f"\n{result['message']}", file=sys.stderr if not result["passed"] else sys.stdout)
+            for item in result.get("new", [])[:20]:
+                print(f"  new: {item['algorithm']} ({item['severity']}) at {item['location']}", file=sys.stderr)
+        return EXIT_OK if result["passed"] else EXIT_FINDINGS
+
     if args.fail_on:
         assets = client.list_scan_assets(run["id"])
         offending = [a for a in assets if severity_at_least(a["severity"], args.fail_on)]
@@ -809,6 +819,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on",
         choices=_SEVERITY_ORDER,
         help="Exit 2 if any finding is at or above this severity (for CI gating)",
+    )
+    p_scan.add_argument(
+        "--new-only",
+        action="store_true",
+        help="With --fail-on: fail only on risk this scan added since the previous scan of the same target "
+        "(Startup plan). The first scan of a target is the baseline and passes.",
     )
     p_scan.set_defaults(func=cmd_scan)
 

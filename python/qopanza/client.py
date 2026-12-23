@@ -263,6 +263,18 @@ class QopanzaClient:
     def crypto_inventory(self) -> dict[str, Any]:
         return self._request("GET", "/inventory")
 
+    # ---- Continuous Security Intelligence (Startup plan) ----------------------
+
+    def intelligence(self, limit: int = 50) -> dict[str, Any]:
+        """The ranked list of what to fix first, compound risks, what is
+        being exploited in the wild, the trend and time to fix."""
+        return self._request("GET", f"/intelligence?limit={limit}")
+
+    def gate(self, scan_id: str, fail_on: str = "high") -> dict[str, Any]:
+        """Compare a scan with the previous scan of the same target: `passed`
+        is False only when something at or above `fail_on` is new."""
+        return self._request("POST", "/intelligence/gate", json={"scan_id": scan_id, "fail_on": fail_on})
+
     def security_posture(self) -> dict[str, Any]:
         """Quantum risk score, category breakdown and recommended actions."""
         return self._request("GET", "/security/posture")
