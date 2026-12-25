@@ -129,6 +129,15 @@ claude mcp add qopanza -- node "$(pwd)/dist/index.js"
 | `scan_app_code` | Free (details: **App Security**) | Scans one file's contents — what an agent calls while editing. Same split as `scan_app_url`. |
 | `get_fixes` | **App Security** or above | Turns findings into exact edits, config files and SQL policies. |
 | `scan_crypto` | Free | The quantum-vulnerability scan, for code with its own cryptography. |
+| `list_pentest_projects` | **Pentest** | The account's pentest projects: whether ownership is verified, whether an authorization is signed (and until when), and the latest run. |
+| `start_pentest` | **Pentest** | Starts an automated penetration test, only inside an authorization a person signed in the dashboard. It cannot sign, widen or revoke one, and needs a key created by an account admin. |
+| `pentest_status` | **Pentest** | Live progress: the check running now, requests sent, findings so far. |
+| `pentest_findings` | **Pentest** | The findings, most serious first, with evidence, the fix and a prompt for the agent to apply it. |
+| `retest_finding` | **Pentest** | Re-runs the check behind one finding to confirm a fix worked. |
+
+Each tool carries MCP annotations: the scans and the pentest read tools are
+marked read-only, so clients such as Base44 can allow them without asking.
+`start_pentest` and `retest_finding` send test traffic and are not.
 
 Every tool needs `QOPANZA_API_KEY`. Without one the server does not fail
 silently: the agent is told the key is missing and where to get it. (The

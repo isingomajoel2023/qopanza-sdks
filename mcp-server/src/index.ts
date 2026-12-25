@@ -69,14 +69,14 @@ class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, body: unknown): Promise<T> {
+async function call<T>(path: string, body?: unknown, method: "GET" | "POST" = "POST"): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (API_KEY) headers["X-API-Key"] = API_KEY;
 
   const response = await fetch(`${BASE_URL}${path}`, {
-    method: "POST",
+    method,
     headers,
-    body: JSON.stringify(body),
+    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
   });
 
   if (!response.ok) {
@@ -157,7 +157,235 @@ function indented(text: string): string {
     .join("\n");
 }
 
-const TOOLS = [
+const DASHBOARD = "https://qopanza.com";
+
+// The pentest tools act only inside an authorization a person signed in the
+// dashboard. Nothing here can sign, widen or revoke one: the API refuses
+// that to API keys, so an agent can run what was approved and no more.
+const PENTEST_TOOLS = new Set([
+  "list_pentest_projects",
+  "start_pentest",
+  "pentest_status",
+  "pentest_findings",
+  "retest_finding",
+]);
+
+function pentestId(args: Record<string, unknown>, key: string): string {
+  const value = String(args[key] ?? "").trim();
+  if (!value || value.includes("/") || value.length > 80) {
+    throw new ApiError(422, `Give a valid ${key}.`);
+  }
+  return encodeURIComponent(value);
+}
+
+type Json = Record<string, any>;
+
+function projectLine(p: Json): string {
+  const auth = p.authorization ?? {};
+  let ready: string;
+  if (!p.verified) ready = "ownership not verified yet (verify it in the dashboard first)";
+  else if (!p.authorization || auth.revoked)
+    ready = "verified; no signed authorization (sign one in the dashboard: New assessment)";
+  else ready = `verified; authorization signed, valid until ${auth.window_end}`;
+  const run = p.active_run ?? p.last_run;
+  let last = "";
+  if (run) {
+    const label = p.active_run ? "running now" : "last run";
+    last = `; ${label}: ${run.id} (${run.status}, ${run.findings} findings)`;
+  }
+  return `- ${p.label} — ${p.primary_host} (${p.target_kind}) — project_id ${p.id} — ${ready}${last}`;
+}
+
+function renderRun(run: Json): string {
+  const lines = [`Run ${run.id}: ${run.status}${run.stop_reason ? ` (${run.stop_reason})` : ""}`];
+  lines.push(
+    `Requests sent: ${run.requests_made ?? 0} · findings: ${run.findings ?? 0} ` +
+      `(critical ${run.critical ?? 0}, high ${run.high ?? 0}, medium ${run.medium ?? 0}, low ${run.low ?? 0})`,
+  );
+  const checks: Json[] = run.progress?.checks ?? [];
+  if (checks.length) {
+    lines.push("Checks:");
+    for (const c of checks) {
+      const note =
+        c.state === "done" ? `${c.findings ?? 0} found` : c.state === "running" ? "testing now" : c.state;
+      lines.push(`  - ${c.label}: ${note}`);
+    }
+  }
+  const found: Json[] = run.live_findings ?? [];
+  if (found.length) {
+    lines.push("Found so far:");
+    for (const f of found.slice(0, 10)) lines.push(`  - [${f.severity}] ${f.title}`);
+  }
+  if (run.status === "running" || run.status === "queued") {
+    lines.push("Still running: check again with pentest_status in about 20-30 seconds.");
+  } else if (run.status === "completed") {
+    lines.push("Finished: call pentest_findings for the details and fixes.");
+  }
+  lines.push(`Watch it live in the dashboard: ${DASHBOARD} (Pentest).`);
+  return lines.join("\n");
+}
+
+function renderPentestFindings(findings: Json[]): string {
+  if (!findings.length) return "No findings in this run.";
+  const out = [`${findings.length} finding(s), most serious first:`];
+  for (const f of findings) {
+    const fix = f.fix ?? {};
+    out.push(`\n[${String(f.severity).toUpperCase()}] ${f.title}  (finding_id ${f.id}, ${f.status})`);
+    out.push(`Where: ${f.location || "-"}`);
+    if (f.why) out.push(`Why it matters: ${f.why}`);
+    if (f.evidence) out.push(`Evidence: ${String(f.evidence).slice(0, 400)}`);
+    if (fix.summary) out.push(`Fix: ${fix.summary}`);
+    (fix.steps ?? []).forEach((step: Json, i: number) => {
+      let text = step.title ?? "";
+      if (step.detail) text = text ? `${text}: ${step.detail}` : step.detail;
+      out.push(`  ${i + 1}. ${text}${step.filename ? ` (file: ${step.filename})` : ""}`);
+      if (step.code) out.push(indented(step.code));
+    });
+    if (fix.ai_prompt) out.push("Prompt for an AI coding agent:\n" + indented(fix.ai_prompt));
+  }
+  return out.join("\n");
+}
+
+const PENTEST_TOOL_DEFS = [
+  {
+    name: "list_pentest_projects",
+    description:
+      "List the user's Qopanza pentest projects: each target's host, whether the user has proved " +
+      "they own it, whether a signed authorization is in force (and until when), and the latest " +
+      "assessment. Call this first when the user asks to pentest, security-test or attack-test " +
+      "their app, to get the project_id for start_pentest.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "start_pentest",
+    description:
+      "Start an automated penetration test of one of the user's projects, under the authorization " +
+      "they already signed in the Qopanza dashboard (scope, checks, time window, rate limit). It " +
+      "sends real test traffic to their app, so only call it when the user asks for a pentest. If " +
+      "the project is not verified or has no signed authorization in force, this explains what the " +
+      "user must do in the dashboard; it cannot do that for them. Returns a run_id: follow it with " +
+      "pentest_status, then pentest_findings.",
+    inputSchema: {
+      type: "object",
+      properties: { project_id: { type: "string", description: "From list_pentest_projects." } },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "pentest_status",
+    description:
+      "Live progress of a pentest run: which check is running, which are done and what each found, " +
+      "requests sent, and findings so far. Call it every 20-30 seconds while the status is running " +
+      "or queued, and tell the user what is happening.",
+    inputSchema: {
+      type: "object",
+      properties: { run_id: { type: "string", description: "From start_pentest or list_pentest_projects." } },
+      required: ["run_id"],
+    },
+  },
+  {
+    name: "pentest_findings",
+    description:
+      "The findings of a pentest run, most serious first: what is wrong, where, the evidence, why it " +
+      "matters, and the fix, including a ready-to-use prompt for an AI coding agent. Use this to " +
+      "explain the results and to apply the fixes to the user's code. After a fix is live, call " +
+      "retest_finding to confirm it.",
+    inputSchema: {
+      type: "object",
+      properties: { run_id: { type: "string" } },
+      required: ["run_id"],
+    },
+  },
+  {
+    name: "retest_finding",
+    description:
+      "Re-run just the check behind one finding, to confirm a fix worked (it sends test traffic " +
+      "again, within the same signed authorization). Use after the fix is deployed. Returns a new " +
+      "run_id; when it completes, the finding is marked fixed or still open.",
+    inputSchema: {
+      type: "object",
+      properties: { finding_id: { type: "string", description: "The finding's id from pentest_findings." } },
+      required: ["finding_id"],
+    },
+  },
+];
+
+async function pentestTool(name: string, args: Record<string, unknown>) {
+  const text = (t: string, structured?: unknown, isError = false) => ({
+    content: [{ type: "text", text: t }],
+    ...(structured ? { structuredContent: structured as Record<string, unknown> } : {}),
+    ...(isError ? { isError: true } : {}),
+  });
+  try {
+    switch (name) {
+      case "list_pentest_projects": {
+        const projects = await call<Json[]>("/pentest/engagements", undefined, "GET");
+        const live = projects.filter((p) => p.status !== "archived");
+        if (!live.length) {
+          return text(
+            "No pentest projects yet. In the Qopanza dashboard, open Pentest, create a project for " +
+              "your app's domain, prove you own it (a DNS record or a file), then sign an authorization " +
+              `under New assessment: ${DASHBOARD}`,
+            { projects: [] },
+          );
+        }
+        return text("Pentest projects:\n" + live.map(projectLine).join("\n"), { projects: live });
+      }
+      case "start_pentest": {
+        const run = await call<Json>(`/pentest/engagements/${pentestId(args, "project_id")}/runs`);
+        return text("Pentest started.\n" + renderRun(run), run);
+      }
+      case "pentest_status": {
+        const run = await call<Json>(`/pentest/runs/${pentestId(args, "run_id")}`, undefined, "GET");
+        return text(renderRun(run), run);
+      }
+      case "pentest_findings": {
+        const findings = await call<Json[]>(
+          `/pentest/runs/${pentestId(args, "run_id")}/findings`,
+          undefined,
+          "GET",
+        );
+        return text(renderPentestFindings(findings), { findings });
+      }
+      case "retest_finding": {
+        const run = await call<Json>(`/pentest/findings/${pentestId(args, "finding_id")}/retest`);
+        return text("Retest started for that one finding.\n" + renderRun(run), run);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 402) {
+      return text(
+        "Pentesting is not active on this Qopanza account. It is bought on its own: a $990 " +
+          "assessment, a $499/month subscription, or pay as you go from $149 per test. See the " +
+          `Pricing tab under Pentest in the dashboard: ${DASHBOARD}\n\n${error.message}`,
+      );
+    }
+    if (error.status === 403) {
+      return text(
+        `${error.message}\n\nRunning a pentest needs an API key created by an admin of the account. ` +
+          "Signing what may be tested always happens in the dashboard, by a person.",
+        undefined,
+        true,
+      );
+    }
+    if (error.status === 404 || error.status === 422) {
+      return text(`${error.message} Call list_pentest_projects for the right id.`, undefined, true);
+    }
+    if (error.status === 409) {
+      return text(
+        `${error.message}\n\nNothing was started. Fix this in the dashboard (${DASHBOARD}, ` +
+          "Pentest), then try again.",
+        undefined,
+        true,
+      );
+    }
+    throw error;
+  }
+  return text(`Unknown tool: ${name}`, undefined, true);
+}
+
+const SCAN_TOOLS = [
   {
     name: "scan_app_url",
     description:
@@ -277,8 +505,31 @@ const TOOLS = [
   },
 ];
 
+// Hints for MCP clients (Base44, Claude, Cursor) deciding what to allow
+// without asking. They mirror the hosted server's annotations.
+const READ_ONLY = new Set([
+  "scan_app_url",
+  "scan_app_code",
+  "get_fixes",
+  "scan_crypto",
+  "list_pentest_projects",
+  "pentest_status",
+  "pentest_findings",
+]);
+const OPEN_WORLD = new Set(["scan_app_url", "start_pentest", "retest_finding"]);
+
+const TOOLS = [...SCAN_TOOLS, ...PENTEST_TOOL_DEFS].map((tool) => ({
+  ...tool,
+  annotations: {
+    readOnlyHint: READ_ONLY.has(tool.name),
+    destructiveHint: false,
+    idempotentHint: READ_ONLY.has(tool.name),
+    openWorldHint: OPEN_WORLD.has(tool.name),
+  },
+}));
+
 const server = new Server(
-  { name: "qopanza", version: "0.1.1" },
+  { name: "qopanza", version: "0.2.0" },
   { capabilities: { tools: {} } },
 );
 
@@ -288,6 +539,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
 
   try {
+    if (PENTEST_TOOLS.has(name)) return await pentestTool(name, args);
     switch (name) {
       case "scan_app_url": {
         const scan = await call<ScanResponse>("/app-scan/url", { url: args.url });
