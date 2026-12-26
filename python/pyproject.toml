@@ -7,7 +7,7 @@ name = "qopanza"
 # Single-sourced from qopanza/__init__.py so the package version
 # and __version__ cannot drift apart. Bump it in one place.
 dynamic = ["version"]
-description = "Post-quantum cryptography as an API — ML-KEM, ML-DSA and SLH-DSA for Python, plus the qopanza CLI"
+description = "Qopanza for Python: run pentests from CI, secure AI agents, and post-quantum encryption and signing, plus the qopanza CLI"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }

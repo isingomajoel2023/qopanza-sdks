@@ -1,8 +1,10 @@
 # qopanza (Python)
 
-Python client for the Qopanza API — post-quantum encryption and
-signing (ML-KEM, ML-DSA, SLH-DSA) behind one API call, plus the `qopanza`
-CLI. Python 3.9+, one runtime dependency (`httpx`).
+Python client for [Qopanza](https://qopanza.com), the AI security engineer:
+run automated pentests from CI, secure your AI agents (identity, policies,
+approvals), and encrypt and sign with post-quantum algorithms (ML-KEM,
+ML-DSA, SLH-DSA), plus the `qopanza` CLI. Python 3.9+, one runtime
+dependency (`httpx`).
 
 ## Install
 

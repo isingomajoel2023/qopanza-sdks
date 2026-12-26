@@ -1,12 +1,16 @@
 # Qopanza SDKs
 
-Official client libraries for the [Qopanza API](https://qopanza.com) —
-post-quantum cryptography and cryptographic discovery.
+Official client libraries for [Qopanza](https://qopanza.com), the AI
+security engineer for teams shipping with AI.
 
-Encrypt and sign with the NIST standards (ML-KEM-768, ML-DSA-65,
-SLH-DSA-SHA2-128S) without holding the key material yourself, and scan
-your own code and live sites for the cryptography that a quantum
-computer will eventually break.
+- **Pentests from your code or CI:** start an automated, authorized pentest
+  of a web app, mobile app or AI agent you own, follow it, and get the
+  findings and fixes.
+- **Secure your AI agents:** give each agent its own identity, check every
+  action against your policies, and ask a person to approve risky ones.
+- **Post-quantum cryptography:** encrypt and sign with the NIST standards
+  (ML-KEM-768, ML-DSA-65, SLH-DSA-SHA2-128S) without holding the key
+  material yourself, and find the cryptography a quantum computer breaks.
 
 ## Install
 

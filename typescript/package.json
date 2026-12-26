@@ -1,7 +1,7 @@
 {
   "name": "qopanza",
   "version": "0.3.0",
-  "description": "TypeScript/JavaScript client for the Qopanza API",
+  "description": "Qopanza for TypeScript/JavaScript: run pentests from CI, secure AI agents, and post-quantum encryption and signing",
   "license": "Apache-2.0",
   "author": "Gsente LLC",
   "main": "dist/index.js",

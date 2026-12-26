@@ -1,6 +1,9 @@
 # qopanza (TypeScript / JavaScript)
 
-TypeScript/JavaScript client for the Qopanza API. Works as plain
+TypeScript/JavaScript client for [Qopanza](https://qopanza.com), the AI
+security engineer: run automated pentests from CI, secure your AI agents
+(identity, policies, approvals), and encrypt and sign with post-quantum
+algorithms. Works as plain
 JavaScript too — the published package includes compiled `.js` and
 `.d.ts` files, so TypeScript is optional for consumers.
 
