@@ -356,9 +356,9 @@ async function pentestTool(name: string, args: Record<string, unknown>) {
     if (!(error instanceof ApiError)) throw error;
     if (error.status === 402) {
       return text(
-        "Pentesting is not active on this Qopanza account. It is bought on its own: a $990 " +
-          "assessment, a $499/month subscription, or pay as you go from $149 per test. See the " +
-          `Pricing tab under Pentest in the dashboard: ${DASHBOARD}\n\n${error.message}`,
+        "Pentesting is not active on this Qopanza account. It comes with the Startup plan, which " +
+          "starts with a free trial. See Settings, Billing in the dashboard: " +
+          `${DASHBOARD}\n\n${error.message}`,
       );
     }
     if (error.status === 403) {
