@@ -1,7 +1,7 @@
 {
   "name": "qopanza",
-  "version": "0.3.0",
-  "description": "Qopanza for TypeScript/JavaScript: run pentests from CI, secure AI agents, and post-quantum encryption and signing",
+  "version": "0.4.0",
+  "description": "Qopanza for TypeScript/JavaScript: your AI Security Engineer in code and CI, pentests, secure AI agents, and post-quantum encryption and signing",
   "license": "Apache-2.0",
   "author": "Gsente LLC",
   "main": "dist/index.js",
@@ -14,6 +14,10 @@
     "dist/index.d.ts",
     "dist/client.js",
     "dist/client.d.ts",
+    "dist/engineer.js",
+    "dist/engineer.d.ts",
+    "dist/code.js",
+    "dist/code.d.ts",
     "dist/agent.js",
     "dist/agent.d.ts",
     "README.md",
@@ -21,7 +25,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/client.test.js dist/agent.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/client.test.js dist/agent.test.js dist/engineer.test.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -38,6 +42,8 @@
     "url": "https://github.com/isingomajoel2023/qopanza-sdks/issues"
   },
   "keywords": [
+    "ai-security-engineer",
+    "code-review",
     "pentest",
     "penetration-testing",
     "ai-agents",

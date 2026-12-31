@@ -1,6 +1,8 @@
 """qopanza — command-line interface for the Qopanza API.
 
     qopanza login                      store credentials
+    qopanza engineer review .          have the AI Security Engineer review this project
+    qopanza engineer ask "..."         give it a job, in your own words
     qopanza scan .                     scan a local directory
     qopanza scan --tls example.com     probe a live TLS endpoint
     qopanza posture                    quantum risk score
@@ -38,6 +40,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,6 +49,7 @@ from pathlib import Path
 import httpx
 
 from qopanza.client import DEFAULT_BASE_URL, QopanzaAPIError, QopanzaClient
+from qopanza.engineer import collect_code
 
 CONFIG_PATH = Path(os.environ.get("QOPANZA_CONFIG", Path.home() / ".config" / "qopanza" / "config.json"))
 
@@ -777,6 +782,187 @@ def cmd_pentest(args) -> int:
     return _gate(run, args.fail_on)
 
 
+# ---- the AI Security Engineer ----------------------------------------------
+
+
+def _site(client: QopanzaClient) -> str:
+    # The website is the API's host without "api." (api.qopanza.com -> qopanza.com).
+    return client.base_url.replace("://api.", "://", 1)
+
+
+def _project_name(folder: Path) -> str:
+    """owner/repo from git, so every machine and CI use the same name; else the folder's."""
+    try:
+        url = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"], capture_output=True,
+                             text=True, check=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return folder.name
+    parts = re.split(r"[/:]", url.removesuffix(".git").rstrip("/"))
+    return "/".join(parts[-2:]) if len(parts) >= 2 else folder.name
+
+
+def _print_risks(risks: list) -> None:
+    for r in risks:
+        where = f"{r['path']}:{r['line']}" if r["path"] else (r["app"] or "")
+        print(f"\n[{r['severity'].upper()}] {r['title']}")
+        if where:
+            print(f"  {where}")
+        print(f"  Why it matters: {r['why']}")
+        print(f"  What to change: {r['recommendation']}")
+        if r["link"]:
+            print(f"  Pull request waiting: {r['link']}")
+        print(f"  risk id: {r['id']}")
+
+
+def _risk_gate(risks: list, fail_on: str) -> int:
+    if fail_on != "none" and any(severity_at_least(r["severity"], fail_on) for r in risks):
+        return EXIT_FINDINGS
+    return EXIT_OK
+
+
+def cmd_engineer(args) -> int:
+    client = make_client(load_config())
+    engineer, what = client.engineer, args.engineer_command
+
+    if what == "review":
+        folder = Path(args.path).resolve()
+        try:
+            files, skipped = collect_code(folder, changed_since=args.changed_since)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return EXIT_ERROR
+        if not files:
+            print("Nothing to review: no code" + (" changed." if args.changed_since else " there."))
+            return EXIT_OK
+        review = engineer.review_code(files, name=args.name or _project_name(folder), question=args.question)
+        if not args.json:
+            print(f"Sent {len(files)} file(s) of {review['name']} to be reviewed (secrets and ignored files stay here).")
+            if skipped:
+                print(f"  {skipped} more did not fit. Review the rest folder by folder.")
+        if args.no_wait:
+            if args.json:
+                emit(review, True)
+            else:
+                print(f"  Result: qopanza engineer result {review['id']}")
+            return EXIT_OK
+        if not args.json:
+            print("  This takes a few minutes.", flush=True)
+        try:
+            review = engineer.wait_for_review(review["id"], timeout=args.timeout)
+        except TimeoutError as exc:
+            print(f"{exc}. Result: qopanza engineer result {review['id']}", file=sys.stderr)
+            return EXIT_ERROR
+        return _print_review(review, args)
+
+    if what == "result":
+        return _print_review(engineer.get_review(args.review_id), args)
+
+    if what == "ask":
+        said = engineer.ask(" ".join(args.text))
+        if args.json:
+            emit(said, True)
+            return EXIT_OK
+        print(said["reply"])
+        for job in said["jobs"]:
+            print(f"  on its list: {job['title']} ({job['schedule']})")
+        if said["jobs"]:
+            print("  See what comes of it: qopanza engineer jobs")
+        return EXIT_OK
+
+    if what == "jobs":
+        jobs = engineer.jobs()
+        if args.json:
+            emit(jobs, True)
+            return EXIT_OK
+        for job in (j for j in jobs if j["source"] == "you"):
+            print(f"{job['title']}: {job['status']}")
+            if job["result"]:
+                print("  " + job["result"].replace("\n", "\n  "))
+        standing = [j["title"] for j in jobs if j["source"] == "duty" and j["status"] == "active"]
+        print(f"By itself: {', '.join(standing) or 'nothing'}.")
+        return EXIT_OK
+
+    if what == "risks":
+        risks = engineer.risks()
+        if args.json:
+            emit(risks, True)
+        elif not risks:
+            print("No open risks.")
+        else:
+            _print_risks(risks)
+        return _risk_gate(risks, args.fail_on)
+
+    if what == "fix":
+        job = engineer.fix_risk(args.risk_id)
+        emit(job, True) if args.json else print("It is writing the fix. A pull request opens in a few minutes, "
+                                                "for you to look at.")
+        return EXIT_OK
+
+    if what == "fixed":
+        risk = engineer.mark_fixed(args.risk_id)
+        emit(risk, True) if args.json else print(f"Marked as fixed: {risk['title']}")
+        return EXIT_OK
+
+    if what == "deployed":
+        done = engineer.deployed(args.host)
+        if args.json:
+            emit(done, True)
+            return EXIT_OK
+        hosts = [p["host"] for p in engineer.status()["projects"] if p["id"] in done["queued"]]
+        print(f"It will test: {', '.join(hosts)}" if hosts else "It does not cover that app, so nothing was started.")
+        return EXIT_OK
+
+    if what == "report":
+        report = engineer.report(args.hours)
+        emit(report, True) if args.json else print(report["text"])
+        return EXIT_OK
+
+    if what == "incidents":
+        rows = engineer.incidents(args.state)
+        if args.json:
+            emit(rows, True)
+            return EXIT_OK
+        for i in rows:
+            print(f"#{i['number']} [{i['severity'].upper()}] {i['title']} ({i['phase']}), {i['detected_at'][:16]} UTC")
+        if not rows:
+            print("No incidents.")
+        return EXIT_OK
+
+    # status
+    state = engineer.status()
+    if args.json:
+        emit(state, True)
+        return EXIT_OK
+    if not state["hired"]:
+        print("Not hired yet. 'qopanza engineer review .' works without that." if state["eligible"] else
+              f"The AI Security Engineer comes with Startup. Start the free trial: {_site(client)}/go/billing")
+        if state["eligible"]:
+            print(f"Hire it to watch, test and fix by itself: {_site(client)}/go/engineer")
+        return EXIT_OK
+    print(f"{'At work' if state['status'] == 'active' else 'Paused'}, looking after "
+          f"{', '.join(p['host'] for p in state['projects'] if p['covered']) or 'no apps yet'}.")
+    for item in engineer.waiting_for_you():
+        print(f"  needs your yes: {item['title']}")
+    if state["waiting"]:
+        print(f"  Answer in the dashboard: {_site(client)}/go/engineer")
+    return EXIT_OK
+
+
+def _print_review(review: dict, args) -> int:
+    if args.json:
+        emit(review, True)
+    elif review["status"] in ("queued", "working"):
+        print("Still reviewing. Ask again in a minute.")
+    else:
+        print(f"\n{review['summary']}")
+        for title in review["closed"]:
+            print(f"  fixed since last time: {title}")
+        _print_risks(review["risks"])
+    if review["status"] == "failed":
+        return EXIT_ERROR
+    return _risk_gate(review["risks"], args.fail_on)
+
+
 def cmd_compliance(args) -> int:
     client = make_client(load_config())
     report = client.compliance_report()
@@ -975,6 +1161,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_pt_upload.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "info", "none"],
                              default="high")
     p_pentest.set_defaults(func=cmd_pentest)
+
+    p_eng = sub.add_parser("engineer", help="Your AI Security Engineer: review code, give it work, see what it found")
+    eng = p_eng.add_subparsers(dest="engineer_command", required=True)
+    eng.add_parser("status", help="Is it at work, and what waits for you")
+    p_review = eng.add_parser("review", help="Review a project's code: business logic, access, data, cryptography")
+    p_review.add_argument("path", nargs="?", default=".", help="The project's folder (default: .)")
+    p_review.add_argument("--changed-since", metavar="REF",
+                          help="Only files changed on this branch since REF, for example origin/main")
+    p_review.add_argument("--question", default="", help="What to look at in particular")
+    p_review.add_argument("--name", help="What this code is called (default: owner/repo from git)")
+    p_review.add_argument("--no-wait", action="store_true", help="Send it and return at once")
+    p_review.add_argument("--timeout", type=float, default=1800, help="Seconds to wait (default 1800)")
+    p_result = eng.add_parser("result", help="The result of a review")
+    p_result.add_argument("review_id")
+    p_ask = eng.add_parser("ask", help="Give it a job or ask it something, in your own words")
+    p_ask.add_argument("text", nargs="+")
+    eng.add_parser("jobs", help="What is on its list, and what came of it")
+    p_risks = eng.add_parser("risks", help="Open risks it found")
+    for p in (p_review, p_result, p_risks):
+        p.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "none"],
+                       default="none" if p is not p_review else "high",
+                       help="Exit 2 when a risk is at or above this (default %(default)s)")
+    p_fix = eng.add_parser("fix", help="Have it open a pull request that fixes a risk")
+    p_fix.add_argument("risk_id")
+    p_fixed = eng.add_parser("fixed", help="Say you fixed a risk")
+    p_fixed.add_argument("risk_id")
+    p_dep = eng.add_parser("deployed", help="Tell it you deployed, so it tests that app next (for CI)")
+    p_dep.add_argument("--host", help="The app that was deployed (default: all it covers)")
+    p_rep = eng.add_parser("report", help="Its report for the last day")
+    p_rep.add_argument("--hours", type=int, default=24, help="How far back, up to 168")
+    p_inc = eng.add_parser("incidents", help="Attacks it is handling")
+    p_inc.add_argument("--state", choices=["open", "closed", "all"], default="all")
+    p_eng.set_defaults(func=cmd_engineer)
 
     return parser
 

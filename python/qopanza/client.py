@@ -2,7 +2,8 @@
 
 This client covers signup plus the crypto/analyze endpoints (keys,
 encrypt, decrypt, sign, verify, analyze, scanning, secrets,
-certificates). It does not cover billing, usage, support or webhook
+certificates), pentests, and the AI Security Engineer
+(`client.engineer`). It does not cover billing, usage, support or webhook
 management — those stay dashboard-only for now (see the repo README).
 
 Start from nothing:
@@ -35,6 +36,7 @@ from typing import Any
 
 import httpx
 
+from qopanza.engineer import Engineer
 
 # The hosted API. This is the default because the overwhelmingly common
 # case for an installed package is somebody talking to the service, not
@@ -87,6 +89,8 @@ class QopanzaClient:
             headers={"X-API-Key": api_key} if api_key else {},
             timeout=timeout,
         )
+        #: The AI Security Engineer: reviews, jobs, risks, incidents (see qopanza/engineer.py).
+        self.engineer = Engineer(self)
 
     def _request(self, method: str, path: str, **kwargs) -> dict[str, Any]:
         resp = self._client.request(method, path, **kwargs)

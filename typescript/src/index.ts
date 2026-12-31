@@ -1,6 +1,7 @@
 export {
   QopanzaClient,
   QopanzaApiError,
+  DEFAULT_BASE_URL,
   type QopanzaClientOptions,
   type KeyPurpose,
   type KeyResponse,
@@ -15,6 +16,20 @@ export {
   type PentestSeverity,
   type WaitForPentestOptions,
 } from "./client";
+export {
+  Engineer,
+  type CodeReview,
+  type EngineerRisk,
+  type EngineerJob,
+  type EngineerStatus,
+  type EngineerAnswer,
+  type WaitingItem,
+  type SecurityIncidentSummary,
+  type SecurityEventInput,
+  type ReviewOptions,
+  type WaitForReviewOptions,
+} from "./engineer";
+export { collectCode, type CodeFile, type CollectedCode } from "./code";
 export {
   QopanzaAgent,
   NotAllowed,

@@ -1,22 +1,18 @@
 /**
- * TypeScript/JavaScript client for the Qopanza API.
+ * TypeScript/JavaScript client for the Qopanza API: the AI Security Engineer
+ * (`client.engineer`), pentests, and post-quantum keys, encryption and
+ * signing. Billing, usage, support and webhooks are in the dashboard.
  *
- * Covers the crypto/analyze endpoints only (keys, encrypt, decrypt, sign,
- * verify, analyze) — account signup, billing, usage, support, and
- * webhooks aren't part of this SDK yet, same scoping as the Python and
- * Java SDKs. Get a real API key by signing up first:
- *
- *   const signup = await fetch("http://localhost:8000/v1/accounts", {
- *     method: "POST",
- *     headers: { "Content-Type": "application/json" },
- *     body: JSON.stringify({ email: "you@example.com", password: "a-real-password" }),
- *   }).then((r) => r.json());
- *   const apiKey = signup.api_key; // shown once — store it
+ * Create an API key in the dashboard, under API Keys: https://qopanza.com/go/keys
  *
  * Targets Node.js 18+ (relies on the global `fetch`/`AbortController`).
  * Not intended for browser use — it holds a secret API key, which
  * belongs server-side, same as this API's other SDKs.
  */
+
+import { Engineer } from "./engineer";
+
+export const DEFAULT_BASE_URL = "https://api.qopanza.com";
 
 export class QopanzaApiError extends Error {
   readonly statusCode: number;
@@ -72,6 +68,7 @@ export interface AnalyzeResult {
 }
 
 export interface QopanzaClientOptions {
+  /** Only for a backend you run yourself. Default: https://api.qopanza.com */
   baseUrl?: string;
   apiKey?: string;
   timeoutMs?: number;
@@ -211,16 +208,19 @@ export class QopanzaClient {
   private readonly baseUrl: string;
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
+  /** The AI Security Engineer: reviews, jobs, risks, incidents. */
+  readonly engineer: Engineer;
 
   constructor(options: QopanzaClientOptions = {}) {
-    this.baseUrl = `${(options.baseUrl ?? "http://localhost:8000").replace(/\/$/, "")}/v1`;
+    this.baseUrl = `${(options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "")}/v1`;
     this.apiKey = options.apiKey;
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.engineer = new Engineer((method, path, body, timeoutMs) => this.request(method, path, body, timeoutMs));
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = this.timeoutMs): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     let resp: Response;
     try {
@@ -238,7 +238,13 @@ export class QopanzaClient {
     }
 
     const text = await resp.text();
-    const data = text.length > 0 ? JSON.parse(text) : undefined;
+    let data: unknown;
+    try {
+      data = text.length > 0 ? JSON.parse(text) : undefined;
+    } catch {
+      // Not from the API: a proxy's error page.
+      throw new QopanzaApiError(resp.status, text.slice(0, 200));
+    }
 
     if (!resp.ok) {
       const detail =

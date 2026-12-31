@@ -3,6 +3,9 @@
 Official client libraries for [Qopanza](https://qopanza.com), the AI
 security engineer for teams shipping with AI.
 
+- **Your AI Security Engineer, where you build:** have it review a project or
+  every pull request, give it work in plain words, and read the risks it
+  finds. From a terminal, Python, TypeScript or your AI coding tool.
 - **Pentests from your code or CI:** start an automated, authorized pentest
   of a web app, mobile app or AI agent you own, follow it, and get the
   findings and fixes.
@@ -32,15 +35,16 @@ repository. C++ has no dominant one, so it builds from source.
 ### For AI coding agents: the MCP server
 
 [`mcp-server/`](mcp-server/) is not a client library but a tool server for
-Claude Code, Cursor, Windsurf and Claude Desktop. It lets the agent scan
-an app for exposed secrets and apply the fixes itself.
+Claude Code, Codex, Cursor, Windsurf and Claude Desktop. It puts your AI
+Security Engineer in the chat: it reviews the open project, and your agent
+applies the fixes.
 
 ```bash
-claude mcp add qopanza -e QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp
+claude mcp add qopanza --scope user -e QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp@latest
 ```
 
 Published on npm as [`qopanza-mcp`](https://www.npmjs.com/package/qopanza-mcp).
-Agents that run in the cloud — Lovable, Replit — cannot launch `npx`, and
+Agents that run in the cloud (Lovable, Base44, Replit) cannot launch `npx`, and
 connect to the hosted server at `https://api.qopanza.com/mcp` with the
 same API key instead. Setup for every agent is in its
 [README](mcp-server/README.md).
@@ -49,6 +53,9 @@ same API key instead. Setup for every agent is in its
 
 ```bash
 pip install qopanza
+export QOPANZA_API_KEY=qsk_...
+
+qopanza engineer review .        # your AI Security Engineer reviews this project
 ```
 
 ```python
@@ -57,13 +64,8 @@ from qopanza import QopanzaClient
 client = QopanzaClient(api_key="qsk_...")
 
 # Encrypt without ever handling the key
-sealed = client.encrypt(b"card number, health record, anything")
-assert client.decrypt(sealed) == b"card number, health record, anything"
-
-# Find the cryptography you already have
-report = client.scan_repository(".")
-for finding in report.findings:
-    print(finding.severity, finding.algorithm, finding.location)
+sealed = client.encrypt(plaintext=b"card number, health record, anything")
+assert client.decrypt(**sealed) == b"card number, health record, anything"
 ```
 
 Every SDK follows the same shape. Each directory has its own README with

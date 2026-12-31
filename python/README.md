@@ -1,7 +1,7 @@
 # qopanza (Python)
 
 Python client for [Qopanza](https://qopanza.com), the AI security engineer:
-run automated pentests from CI, secure your AI agents (identity, policies,
+have it review your code from a terminal or CI, run automated pentests, secure your AI agents (identity, policies,
 approvals), and encrypt and sign with post-quantum algorithms (ML-KEM,
 ML-DSA, SLH-DSA), plus the `qopanza` CLI. Python 3.9+, one runtime
 dependency (`httpx`).
@@ -27,6 +27,55 @@ cd sdks/python && pip install -e .
 ```
 
 ## Usage
+
+### Your AI Security Engineer
+
+It reads the project, works out what the business does, and looks for flaws a
+scanner misses: a refund that can be repeated, a price taken from the browser,
+one customer reading another's data.
+
+```bash
+export QOPANZA_API_KEY=qsk_...      # made by an admin, under API Keys
+qopanza engineer review .           # a few minutes; exits 2 on a high or critical risk
+qopanza engineer review . --changed-since origin/main    # only this branch's changes
+```
+
+What git ignores and files that hold secrets (`.env`, keys) are never sent,
+secrets in the rest are hidden from the AI, and Qopanza deletes the code when
+the review ends. GitHub is not needed. Reviews come with the Startup plan and
+its trial; a number is included each month, so in CI run them on pull requests
+rather than on every push (`qopanza scan` has no such limit).
+
+Once it is hired in the dashboard, give it any other work:
+
+```bash
+qopanza engineer ask "Is our refund flow safe?"
+qopanza engineer jobs               # what came of it
+qopanza engineer risks              # open risks (--fail-on high to gate a deploy)
+qopanza engineer fix <risk-id>      # it opens a pull request; a person merges it
+qopanza engineer fixed <risk-id>    # you fixed it yourself
+qopanza engineer deployed --host app.example.com
+qopanza engineer report             # attacks, risks, what it did, what needs you
+```
+
+The same from Python:
+
+```python
+with QopanzaClient(api_key=key) as client:
+    review = client.engineer.review_folder(".")
+    for risk in review["risks"]:
+        print(risk["severity"], risk["path"], risk["line"], risk["recommendation"])
+
+    client.engineer.ask("Who has access they don't need?")
+
+    # Your app's own events, for it to watch; and restricted data, checked before it opens.
+    client.engineer.send_events([{"action": "customers_exported", "actor": "sam@acme.com"}])
+    if not client.engineer.may_use("sam@acme.com", "payroll"):
+        raise PermissionError
+```
+
+A key gives it work and reads what it finds. Hiring it, approving what it asks,
+signing a pentest and accepting a risk need a person, in the dashboard.
 
 ### Start from nothing
 
@@ -192,7 +241,7 @@ can test every deploy. A key can never sign, widen or revoke the
 authorization.
 
 ```bash
-export QOPANZA_API_KEY=qz_...          # created by an admin, under API Keys
+export QOPANZA_API_KEY=qsk_...          # created by an admin, under API Keys
 qopanza pentest list                   # project ids, and whether each is authorized
 qopanza pentest run --project <id> --fail-on high
 qopanza pentest report <run-id>        # the signed report, every finding, the share link
@@ -206,7 +255,7 @@ when the run could not finish. Or from Python:
 ```python
 from qopanza import QopanzaClient
 
-client = QopanzaClient(api_key="qz_...")
+client = QopanzaClient(api_key="qsk_...")
 run = client.start_pentest("<project-id>")
 run = client.wait_for_pentest(run["id"])
 report = client.pentest_report(run["id"])   # signed, with every finding
@@ -218,6 +267,7 @@ Installing the SDK also installs the `qopanza` CLI.
 
 ```bash
 qopanza login                       # store credentials (chmod 600)
+qopanza engineer review .           # the AI Security Engineer reviews this project
 qopanza scan .                      # scan a directory
 qopanza scan --tls api.example.com  # probe a live TLS endpoint
 qopanza scan --repository https://github.com/org/repo

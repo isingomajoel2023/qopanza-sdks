@@ -1,157 +1,112 @@
-# Qopanza MCP server
+# Qopanza in your AI coding tool
 
-Lets an AI coding agent — Claude Code, Cursor, Windsurf, Claude Desktop —
-scan an app for exposed secrets and open databases, and then fix what it
-finds.
+Your AI Security Engineer, inside Claude Code, Codex, Cursor, Lovable, Base44
+and any other tool that speaks MCP. You say:
 
-The point is that the person using it never sees this. They type:
+> Review this project's security with Qopanza and fix what it finds.
 
-> check my app is secure before I launch
+Your tool has the engineer review the code, explains what it found in plain
+words, and makes the changes. No report to read.
 
-and the agent calls `scan_app_url`, gets structured findings back, calls
-`get_fixes`, and applies the edits. No dashboard, no report to read, no
-signup flow in the middle of their work.
+## Connect
 
-## Why this exists rather than a CLI
+You need an API key made by an admin of your account, from **API Keys** in the
+[dashboard](https://qopanza.com/go/keys). There, these steps come with your key
+filled in. Node 18 or newer.
 
-The audience is someone who built an app on Lovable, Bolt, v0 or Replit.
-They do not have a terminal habit, and a scan *report* is homework — a
-list of things to go and do, in vocabulary they do not have. An agent
-with these tools skips the report entirely and changes the code.
-
-That also fixes the hardest part of the product: explaining what row-level
-security is. The agent does not need it explained. It needs a policy and a
-file to put it in, which is what `get_fixes` returns.
-
-## Install
-
-Nothing to clone or build. Your agent runs it with `npx`, which fetches
-the published package the first time. Node 18 or newer.
-
-**Claude Code:**
+**Claude Code**
 
 ```bash
-claude mcp add qopanza -e QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp
+claude mcp add qopanza --scope user -e QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp@latest
 ```
 
-**Codex** (OpenAI):
+**Codex**
 
 ```bash
-codex mcp add qopanza --env QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp
+codex mcp add qopanza --env QOPANZA_API_KEY=qsk_... -- npx -y qopanza-mcp@latest
 ```
 
-or by hand in `~/.codex/config.toml`:
+or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.qopanza]
 command = "npx"
-args = ["-y", "qopanza-mcp"]
-
-[mcp_servers.qopanza.env]
-QOPANZA_API_KEY = "qsk_..."
-```
-
-**Grok Build** (xAI) — in `~/.grok/config.toml`. Grok expands
-`${QOPANZA_API_KEY}` from your shell at start-up, so the key never has to
-be written into the file. `grok mcp doctor qopanza` checks the connection.
-
-```toml
-[mcp_servers.qopanza]
-command = "npx"
-args = ["-y", "qopanza-mcp"]
-env = { QOPANZA_API_KEY = "${QOPANZA_API_KEY}" }
+args = ["-y", "qopanza-mcp@latest"]
+env = { QOPANZA_API_KEY = "qsk_..." }
 ```
 
 **Cursor** (`~/.cursor/mcp.json`), **Windsurf** (`~/.codeium/windsurf/mcp_config.json`)
-and **Claude Desktop** (`claude_desktop_config.json`) all take the same
-block:
+and **Claude Desktop** (`claude_desktop_config.json`):
 
 ```json
 {
   "mcpServers": {
     "qopanza": {
       "command": "npx",
-      "args": ["-y", "qopanza-mcp"],
-      "env": {
-        "QOPANZA_API_KEY": "qsk_..."
-      }
+      "args": ["-y", "qopanza-mcp@latest"],
+      "env": { "QOPANZA_API_KEY": "qsk_..." }
     }
   }
 }
 ```
 
-Then ask your agent something like *"scan https://myapp.com for exposed
-secrets and fix what you find"*.
+### Tools in the cloud: Lovable, Base44, Replit
 
-`QOPANZA_API_KEY` comes from **API Keys** in the dashboard. With a free
-account the scans return the score and every finding by name and
-severity, locked; where each one is, the evidence, the explanation and
-`get_fixes` need App Security, so an agent can only fix the site on App
-Security or above. The key lives in
-your agent's local config, never in your project's code. `QOPANZA_BASE_URL`
-defaults to `https://api.qopanza.com/v1`; set it only for a self-hosted
-deployment.
-
-### Lovable, Replit and other cloud agents: the hosted server
-
-Agents that run in the vendor's cloud cannot launch `npx`. They connect to
-a server by URL instead, and Qopanza hosts one with the same four tools:
+They cannot run a program on your computer, so they connect to the same tools at
+an address:
 
 ```
 https://api.qopanza.com/mcp
 ```
 
-Authenticate with your API key, either as `Authorization: Bearer qsk_...`
-or as an `X-API-Key: qsk_...` header.
+Send your key as the header `X-API-Key`, or as a bearer token.
 
-- **Lovable:** Connectors → **+** → **MCP server**. Server name `Qopanza`,
-  the URL above, and choose **Bearer token or API key** with your key.
-- **Replit:** Integrations → MCP Servers → **+ Add MCP server**. Display
-  name `Qopanza`, the URL above as **MCP Server URL**, then **Advanced
-  settings** → header `X-API-Key` with your key → **Test & save**.
+- **Lovable:** Connectors, **Add custom**, **MCP server**. The address, then
+  **Bearer token or API key** with your key.
+- **Base44** (Builder plan and above): profile icon, Settings, **MCP connections**,
+  **Add custom MCP**. The address, and a custom header `X-API-Key` with your key.
+  **Test & add**.
+- **Replit:** Integrations, **MCP Servers**, **+ Add MCP server**. The address, then
+  under Advanced settings the header `X-API-Key`. **Test & save**.
 
-### From source
-
-For working on the server itself:
-
-```bash
-cd mcp-server
-npm install
-npm run build
-claude mcp add qopanza -- node "$(pwd)/dist/index.js"
-```
-
-## Tools
+## What it can do
 
 | Tool | Plan | What it does |
 |---|---|---|
-| `scan_app_url` | Free (details: **App Security**) | Fetches a deployed site and reads the JavaScript it serves. Anything found is already public. Free accounts get each finding's name and severity; App Security adds where it is and why it matters. |
-| `scan_app_code` | Free (details: **App Security**) | Scans one file's contents — what an agent calls while editing. Same split as `scan_app_url`. |
-| `get_fixes` | **App Security** or above | Turns findings into exact edits, config files and SQL policies. |
-| `scan_crypto` | Free | The quantum-vulnerability scan, for code with its own cryptography. |
-| `list_pentest_projects` | **Pentest** | The account's pentest projects: whether ownership is verified, whether an authorization is signed (and until when), and the latest run. |
-| `start_pentest` | **Pentest** | Starts an automated penetration test, only inside an authorization a person signed in the dashboard. It cannot sign, widen or revoke one, and needs a key created by an account admin. |
-| `pentest_status` | **Pentest** | Live progress: the check running now, requests sent, findings so far. |
-| `pentest_findings` | **Pentest** | The findings, most serious first, with evidence, the fix and a prompt for the agent to apply it. |
-| `retest_finding` | **Pentest** | Re-runs the check behind one finding to confirm a fix worked. |
+| `review_project` | Startup | Reviews the project open on this computer: business logic, access, data, sign-in, payments, AI features, cryptography. |
+| `review_code`, `code_review_result` | Startup | The same for files the tool sends (cloud tools), and the result. |
+| `engineer_status` | Free | How your security is going, and what to set up next. |
+| `ask_engineer`, `engineer_jobs` | Startup | Any other job, in your own words, and what came of it. |
+| `security_risks`, `fix_risk`, `mark_risk_fixed` | Startup | Open risks; a pull request that fixes one; closing one you fixed. |
+| `security_incidents`, `report_incident`, `security_report` | Startup | Attacks it is handling, and its report. |
+| `scan_app_url`, `scan_app_code` | Free; details with Startup | Leaked keys and open databases in a live site or a file. |
+| `get_fixes` | Startup | Exact edits for what a scan found. |
+| `scan_crypto` | Free | Cryptography a quantum computer breaks. |
+| `list_pentest_projects`, `start_pentest`, `pentest_status`, `pentest_findings`, `retest_finding` | Startup | A pentest you signed for in the dashboard: start it, follow it, fix, retest. |
 
-Each tool carries MCP annotations: the scans and the pentest read tools are
-marked read-only, so clients such as Base44 can allow them without asking.
-`start_pentest` and `retest_finding` send test traffic and are not.
+`review_project` lives in this package. Every other tool is read from the hosted
+server, so new ones appear without an update.
 
-Every tool needs `QOPANZA_API_KEY`. Without one the server does not fail
-silently: the agent is told the key is missing and where to get it. (The
-no-account scan on qopanza.com/scan is a separate, rate-limited endpoint
-this server does not use.)
+## What leaves your computer
 
-## The thing an agent must not get wrong
+For `review_project`: the source files of that folder. What git ignores,
+libraries, builds, and files that hold secrets (`.env`, keys, credentials) stay.
+Secrets written inside the code are hidden from the AI, and Qopanza deletes the
+code when the review ends. A project too big to send whole sends what handles
+sign-in, money, data and admin work first, and says what was left.
 
-`get_fixes` returns steps with an `automatable` flag. **Key rotation is
-never automatable** — it happens in someone else's console, and this
-server has no access to it.
+## What it cannot do for you
 
-An agent that applies the code edits and reports "fixed" while the leaked
-key is still live has made things worse: the user now believes they are
-safe. The tool descriptions say this explicitly, and every response
-repeats the count of manual steps outstanding, because the model reads
-the response far more carefully than it reads the schema.
+Approve what the engineer asks, sign a pentest, hire the engineer, accept a risk,
+or replace a leaked key at the provider. Those need a person, and the answers say
+where. No tool for them exists here, so an agent that was tricked by a web page
+cannot do them either.
+
+## Working on this package
+
+```bash
+npm install && npm run build
+claude mcp add qopanza-dev -e QOPANZA_API_KEY=qsk_... -- node "$(pwd)/dist/index.js"
+```
+
+`QOPANZA_BASE_URL` points it at a backend you run yourself.

@@ -1,4 +1,11 @@
-"""Post-quantum cryptography as an API call.
+"""Qopanza from Python: your AI Security Engineer, pentests, and post-quantum cryptography.
+
+    from qopanza import QopanzaClient
+
+    with QopanzaClient(api_key=key) as client:
+        review = client.engineer.review_folder(".")   # a security review of this project
+
+Encryption works without knowing any cryptography:
 
     from qopanza import QopanzaClient
 
@@ -23,4 +30,4 @@ from qopanza.client import QopanzaAPIError, QopanzaClient
 # submodule import to write `except` is a papercut on the first thing a
 # new user does after the happy path.
 __all__ = ["QopanzaAPIError", "QopanzaClient"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"

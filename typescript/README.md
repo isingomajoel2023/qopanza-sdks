@@ -1,7 +1,7 @@
 # qopanza (TypeScript / JavaScript)
 
 TypeScript/JavaScript client for [Qopanza](https://qopanza.com), the AI
-security engineer: run automated pentests from CI, secure your AI agents
+security engineer: have it review your code, run automated pentests from CI, secure your AI agents
 (identity, policies, approvals), and encrypt and sign with post-quantum
 algorithms. Works as plain
 JavaScript too — the published package includes compiled `.js` and
@@ -16,13 +16,47 @@ The AI-agent helper (`QopanzaAgent`, below) signs with ML-DSA through
 package's one dependency. It is loaded only when an agent signs in, and needs
 Node.js 20.19 or later.
 
-## Install (local dev)
+## Install
 
 ```bash
-cd sdks/typescript
-npm install
-npm run build
+npm install qopanza
 ```
+
+## Your AI Security Engineer
+
+It reads the project, works out what the business does, and looks for flaws a
+scanner misses: a refund that can be repeated, a price taken from the browser,
+one customer reading another's data.
+
+```ts
+import { QopanzaClient } from "qopanza";
+
+const client = new QopanzaClient({ apiKey: process.env.QOPANZA_API_KEY }); // made by an admin
+
+const review = await client.engineer.reviewFolder("."); // a few minutes
+for (const risk of review.risks) console.log(risk.severity, risk.path, risk.line, risk.recommendation);
+```
+
+What git ignores and files that hold secrets (`.env`, keys) are never sent,
+secrets in the rest are hidden from the AI, and Qopanza deletes the code when
+the review ends. GitHub is not needed. Reviews come with the Startup plan and
+its trial; a number is included each month.
+
+Once it is hired in the dashboard, give it any other work:
+
+```ts
+await client.engineer.ask("Is our refund flow safe?");
+await client.engineer.jobs();             // what came of it
+await client.engineer.risks();            // open risks, most serious first
+await client.engineer.fixRisk(risk.id);   // it opens a pull request; a person merges it
+
+// Your app's own events, for it to watch; and restricted data, checked before it opens.
+await client.engineer.sendEvents([{ action: "customers_exported", actor: "sam@acme.com" }]);
+if (!(await client.engineer.mayUse("sam@acme.com", "payroll"))) throw new Error("Not allowed");
+```
+
+A key gives it work and reads what it finds. Hiring it, approving what it asks,
+signing a pentest and accepting a risk need a person, in the dashboard.
 
 ## An AI agent: sign in, and ask before acting
 
@@ -93,7 +127,7 @@ authorization.
 ```ts
 import { QopanzaClient } from "qopanza";
 
-const client = new QopanzaClient({ baseUrl: "https://api.qopanza.com", apiKey: process.env.QOPANZA_API_KEY });
+const client = new QopanzaClient({ apiKey: process.env.QOPANZA_API_KEY });
 
 const run = await client.startPentest("<project-id>");
 const done = await client.waitForPentest(run.id, {
@@ -105,24 +139,14 @@ if (done.critical + done.high > 0) process.exit(2);  // fail the build
 
 Mobile apps: `await client.uploadAppBuild("<project-id>", bytes, "app.apk")`.
 
-## Usage
+## Encrypt and sign
 
-This SDK covers the crypto/analyze endpoints only — get a real API key by
-signing up first (account signup isn't part of the SDK yet):
-
-```ts
-const signup = await fetch("http://localhost:8000/v1/accounts", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ email: "you@example.com", password: "a-real-password" }),
-}).then((r) => r.json());
-const apiKey = signup.api_key; // shown once — store it
-```
+Make an API key in the dashboard, under [API Keys](https://qopanza.com/go/keys).
 
 ```ts
 import { QopanzaClient } from "qopanza";
 
-const client = new QopanzaClient({ baseUrl: "http://localhost:8000", apiKey });
+const client = new QopanzaClient({ apiKey: process.env.QOPANZA_API_KEY });
 
 // Generate a KEM keypair
 const key = await client.createKey("kem", "order-service-kem");
@@ -149,7 +173,7 @@ Plain JavaScript (CommonJS) works identically after `npm run build`:
 
 ```js
 const { QopanzaClient } = require("qopanza");
-const client = new QopanzaClient({ baseUrl: "http://localhost:8000", apiKey });
+const client = new QopanzaClient({ apiKey: process.env.QOPANZA_API_KEY });
 ```
 
 Errors from the API surface as `QopanzaApiError`, carrying
