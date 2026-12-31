@@ -173,6 +173,30 @@ class Engineer:
         """Its list: what you asked for with what came of it, and its standing jobs."""
         return self._call("GET", "/engineer/jobs")
 
+    def assign(self, app: str, instruction: str = "") -> dict[str, Any]:
+        """Put it in charge of an app, start to finish: find, decide, fix, prove, report.
+
+        `app` is its address. It works by itself and stops only for a
+        person's yes. Follow it with `assignment`.
+        """
+        return self._call("POST", "/engineer/assignments", json={"app": app, "instruction": instruction})
+
+    def assignments(self) -> list[dict[str, Any]]:
+        """Its assignments, newest first, with how far each is."""
+        return self._call("GET", "/engineer/assignments")
+
+    def assignment(self, assignment_id: str) -> dict[str, Any]:
+        """One assignment: every problem with why it came in that order and what proved it fixed, and every step."""
+        return self._call("GET", f"/engineer/assignments/{assignment_id}")
+
+    def assignment_record(self, assignment_id: str) -> dict[str, Any]:
+        """The signed record of a finished assignment, for an auditor."""
+        return self._call("GET", f"/engineer/assignments/{assignment_id}/record")
+
+    def value(self, days: int = 30) -> dict[str, Any]:
+        """Problems proven fixed, how long that took, and an estimate of the hours it saved."""
+        return self._call("GET", "/engineer/value", params={"days": days})
+
     def deployed(self, host: Optional[str] = None) -> dict[str, Any]:
         """Tell it you deployed: it learns what changed and tests that app next."""
         return self._call("POST", "/engineer/deploys", json={"host": host})

@@ -45,6 +45,8 @@ its trial; a number is included each month.
 Once it is hired in the dashboard, give it any other work:
 
 ```ts
+const work = await client.engineer.assign("shop.acme.com"); // in charge of one app: find, fix, prove, report
+await client.engineer.assignment(work.id); // each problem, who approved the fix, what proved it
 await client.engineer.ask("Is our refund flow safe?");
 await client.engineer.jobs();             // what came of it
 await client.engineer.risks();            // open risks, most serious first

@@ -76,6 +76,7 @@ Send your key as the header `X-API-Key`, or as a bearer token.
 | `review_project` | Startup | Reviews the project open on this computer: business logic, access, data, sign-in, payments, AI features, cryptography. |
 | `review_code`, `code_review_result` | Startup | The same for files the tool sends (cloud tools), and the result. |
 | `engineer_status` | Free | How your security is going, and what to set up next. |
+| `assign_engineer`, `assignment_status` | Startup | Puts it in charge of one app: find, fix, prove, report. And how far it is. |
 | `ask_engineer`, `engineer_jobs` | Startup | Any other job, in your own words, and what came of it. |
 | `security_risks`, `fix_risk`, `mark_risk_fixed` | Startup | Open risks; a pull request that fixes one; closing one you fixed. |
 | `security_incidents`, `report_incident`, `security_report` | Startup | Attacks it is handling, and its report. |

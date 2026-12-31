@@ -882,6 +882,41 @@ def cmd_engineer(args) -> int:
         print(f"By itself: {', '.join(standing) or 'nothing'}.")
         return EXIT_OK
 
+    if what == "assign":
+        a = engineer.assign(args.app, args.instruction)
+        emit(a, True) if args.json else print(f"It's on it, and comes back only for your yes.\n"
+                                              f"  How far it is: qopanza engineer assignment {a['id']}")
+        return EXIT_OK
+
+    if what == "assignment":
+        rows = [] if args.assignment_id else engineer.assignments()
+        if not args.assignment_id and not rows:
+            emit(rows, True) if args.json else print("No assignments yet.")
+            return EXIT_OK
+        a = engineer.assignment(args.assignment_id or rows[0]["id"])
+        if args.json:
+            emit(a, True)
+            return EXIT_OK
+        print(f"{a['title']}: {a['status']}, {a['proven']} of {a['found']} proven fixed")
+        if a["note"]:
+            print(f"  {a['note']}")
+        for p in a["problems"]:
+            print(f"  {p['order']}. [{p['severity'].upper()}] {p['title']}: {p['state']}")
+            print(f"     {p['proof'] or p['note'] or p['why_this_order']}")
+        return EXIT_OK
+
+    if what == "value":
+        v = engineer.value(args.days)
+        if args.json:
+            emit(v, True)
+            return EXIT_OK
+        took = v["median_hours_to_fix"]
+        print(f"Last {args.days} days: {v['resolved']} problems proven fixed"
+              + ("" if took is None else f", typically {max(1, round(took * 60))} min from found to proven" if took < 1
+                 else f", typically {took:.1f} h from found to proven") + ".")
+        print(f"About {v['hours_saved']:g} hours saved. An estimate, from the hours set in the dashboard.")
+        return EXIT_OK
+
     if what == "risks":
         risks = engineer.risks()
         if args.json:
@@ -1178,6 +1213,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ask = eng.add_parser("ask", help="Give it a job or ask it something, in your own words")
     p_ask.add_argument("text", nargs="+")
     eng.add_parser("jobs", help="What is on its list, and what came of it")
+    p_assign = eng.add_parser("assign", help="Put it in charge of an app: find, fix, prove, report")
+    p_assign.add_argument("app", help="The app's address, for example shop.acme.com")
+    p_assign.add_argument("instruction", nargs="?", default="", help="What matters to you: a deadline, a worry")
+    p_assignment = eng.add_parser("assignment", help="How far an assignment is, and what proved each fix")
+    p_assignment.add_argument("assignment_id", nargs="?", help="Default: the newest")
+    p_value = eng.add_parser("value", help="Problems fixed, how long it took, hours saved")
+    p_value.add_argument("--days", type=int, default=30, help="How far back, up to 365")
     p_risks = eng.add_parser("risks", help="Open risks it found")
     for p in (p_review, p_result, p_risks):
         p.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "none"],

@@ -135,6 +135,26 @@ def test_ask_jobs_and_status(monkeypatch, capsys):
     assert "looking after shop.com" in out and "Merge the fix?" in out and "Connect GitHub" not in out
 
 
+def test_an_app_is_handed_over_and_followed(monkeypatch, capsys):
+    summary = {"id": "a1", "app": "shop.acme.com", "title": "Find and fix what is wrong with shop.acme.com",
+               "status": "waiting", "note": "A fix is ready. It needs your yes.", "found": 1, "proven": 0}
+    detail = {**summary, "events": [], "report": "", "problems": [{
+        "title": "Anyone can read any order", "severity": "high", "order": 1, "state": "waiting", "proof": "",
+        "note": "", "why_this_order": "High, and proven: the attack worked."}]}
+    value = {"resolved": 2, "median_hours_to_fix": 1.5, "hours_saved": 14.0}
+    _, seen = api(monkeypatch, detail, [summary], detail, [], value)
+    assert cli.main(["engineer", "assign", "shop.acme.com", "Friday"]) == 0
+    assert seen[0] == ("POST", "/v1/engineer/assignments", {"app": "shop.acme.com", "instruction": "Friday"})
+    assert cli.main(["engineer", "assignment"]) == 0
+    assert seen[2][1] == "/v1/engineer/assignments/a1"
+    assert cli.main(["engineer", "assignment"]) == 0
+    assert cli.main(["engineer", "value"]) == 0
+    out = capsys.readouterr().out
+    for said in ("0 of 1 proven fixed", "needs your yes", "1. [HIGH] Anyone can read any order: waiting",
+                 "No assignments yet.", "2 problems proven fixed, typically 1.5 h", "About 14 hours saved. An estimate"):
+        assert said in out, out
+
+
 def test_risks_can_gate_a_deploy(monkeypatch):
     api(monkeypatch, [RISK, {**RISK, "status": "accepted"}])
     assert cli.main(["engineer", "risks", "--fail-on", "high"]) == cli.EXIT_FINDINGS

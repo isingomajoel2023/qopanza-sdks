@@ -62,6 +62,50 @@ export interface EngineerJob {
   result: string;
 }
 
+export interface AssignmentProblem {
+  title: string;
+  severity: string;
+  where: string;
+  order: number;
+  whyThisOrder: string;
+  state: "todo" | "waiting" | "merged" | "verified" | "person" | "declined";
+  note: string;
+  /** What proved it fixed. */
+  proof: string;
+  approvedBy: string;
+  /** Its pull request. */
+  link: string;
+}
+
+/** One app, from finding its problems to proving they are gone. */
+export interface AssignmentSummary {
+  id: string;
+  app: string;
+  title: string;
+  status: "finding" | "fixing" | "waiting" | "verifying" | "done" | "cancelled";
+  /** What it is doing or waiting for now. */
+  note: string;
+  found: number;
+  proven: number;
+}
+
+export interface Assignment extends AssignmentSummary {
+  problems: AssignmentProblem[];
+  /** Every step, with who did it: "engineer", or a person's email. */
+  events: { at: string; who: string; text: string }[];
+  report: string;
+}
+
+export interface EngineerValue {
+  /** Problems proven fixed. */
+  resolved: number;
+  /** From the first time it was seen to the proof. */
+  medianHoursToFix: number | null;
+  medianHoursWaitingForYou: number | null;
+  /** An estimate, from the hours set in the dashboard. */
+  hoursSaved: number;
+}
+
 export interface EngineerAnswer {
   reply: string;
   jobs: EngineerJob[];
@@ -143,6 +187,22 @@ function toJob(j: Wire): EngineerJob {
   return { id: j.id, title: j.title, source: j.source, schedule: j.schedule, status: j.status, result: j.result };
 }
 
+function toAssignmentSummary(a: Wire): AssignmentSummary {
+  return { id: a.id, app: a.app, title: a.title, status: a.status, note: a.note, found: a.found, proven: a.proven };
+}
+
+function toAssignment(a: Wire): Assignment {
+  return {
+    ...toAssignmentSummary(a),
+    problems: a.problems.map((p: Wire) => ({
+      title: p.title, severity: p.severity, where: p.where, order: p.order, whyThisOrder: p.why_this_order,
+      state: p.state, note: p.note, proof: p.proof, approvedBy: p.approved_by, link: p.link,
+    })),
+    events: a.events.map((e: Wire) => ({ at: e.at, who: e.who, text: e.text })),
+    report: a.report,
+  };
+}
+
 export class Engineer {
   constructor(private readonly request: Request) {}
 
@@ -189,6 +249,33 @@ export class Engineer {
   /** Its list: what you asked for with what came of it, and its standing jobs. */
   async jobs(): Promise<EngineerJob[]> {
     return (await this.request<Wire[]>("GET", "/engineer/jobs")).map(toJob);
+  }
+
+  /**
+   * Put it in charge of an app, start to finish: find, decide, fix, prove, report. `app` is its address.
+   * It works by itself and stops only for a person's yes. Follow it with `assignment`.
+   */
+  async assign(app: string, instruction = ""): Promise<Assignment> {
+    return toAssignment(await this.request<Wire>("POST", "/engineer/assignments", { app, instruction }));
+  }
+
+  /** Its assignments, newest first. */
+  async assignments(): Promise<AssignmentSummary[]> {
+    return (await this.request<Wire[]>("GET", "/engineer/assignments")).map(toAssignmentSummary);
+  }
+
+  /** One assignment: every problem with why it came in that order and what proved it fixed, and every step. */
+  async assignment(id: string): Promise<Assignment> {
+    return toAssignment(await this.request<Wire>("GET", `/engineer/assignments/${encodeURIComponent(id)}`));
+  }
+
+  /** Problems proven fixed, how long that took, and an estimate of the hours it saved. */
+  async value(days = 30): Promise<EngineerValue> {
+    const v = await this.request<Wire>("GET", `/engineer/value?days=${days}`);
+    return {
+      resolved: v.resolved, medianHoursToFix: v.median_hours_to_fix ?? null,
+      medianHoursWaitingForYou: v.median_hours_waiting_for_you ?? null, hoursSaved: v.hours_saved,
+    };
   }
 
   /** Tell it you deployed: it learns what changed and tests that app next. */

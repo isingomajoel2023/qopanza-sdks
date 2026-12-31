@@ -92,3 +92,28 @@ test("ask, risks and mayUse", async () => {
     },
   );
 });
+
+test("an app is handed over, followed and measured", async () => {
+  const detail = {
+    id: "a1", app: "shop.acme.com", title: "t", status: "verifying", note: "", found: 1, proven: 0, report: "",
+    events: [{ at: "2026-12-31T10:00:00Z", who: "sam@acme.com", what: "approved", text: "Approved the fix.", link: "" }],
+    problems: [{
+      title: "Anyone can read any order", severity: "high", where: "GET /orders/1", order: 1, why_this_order: "High.",
+      state: "merged", note: "", proof: "", approved_by: "sam@acme.com", link: "https://github.com/x/pull/1",
+    }],
+  };
+  const value = { resolved: 2, median_hours_to_fix: null, median_hours_waiting_for_you: 0.5, hours_saved: 14 };
+  await withFetch([detail, [detail], detail, value], async (calls) => {
+    const engineer = new QopanzaClient({ apiKey: "k" }).engineer;
+    await engineer.assign("shop.acme.com", "Friday");
+    assert.deepEqual(JSON.parse(String(calls[0].init.body)), { app: "shop.acme.com", instruction: "Friday" });
+    assert.equal((await engineer.assignments())[0].status, "verifying");
+    const a = await engineer.assignment("a1");
+    assert.equal(a.problems[0].approvedBy, "sam@acme.com");
+    assert.equal(a.events[0].who, "sam@acme.com");
+    const v = await engineer.value();
+    assert.equal(v.medianHoursToFix, null);
+    assert.equal(v.hoursSaved, 14);
+    assert.ok(calls[3].url.endsWith("/engineer/value?days=30"));
+  });
+});

@@ -49,6 +49,9 @@ rather than on every push (`qopanza scan` has no such limit).
 Once it is hired in the dashboard, give it any other work:
 
 ```bash
+qopanza engineer assign shop.acme.com   # in charge of one app: find, fix, prove, report
+qopanza engineer assignment         # each problem, who approved the fix, what proved it
+qopanza engineer value              # problems fixed, how long it took, hours saved
 qopanza engineer ask "Is our refund flow safe?"
 qopanza engineer jobs               # what came of it
 qopanza engineer risks              # open risks (--fail-on high to gate a deploy)
